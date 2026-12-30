@@ -85,6 +85,7 @@
     <button id="next-series">Next in series</button>
     <button data-go="toddler">Toddler books</button>
     <button data-go="soon">Coming soon</button>
+    <button id="open-orders" aria-expanded="false">On order</button>
     <button data-go="dates">Due dates</button>
   </div>
   <p id="status" role="status"></p>
@@ -111,6 +112,23 @@
     </div>
     <div class="actions"><button id="pick" class="primary">Pick 5</button></div>
     <ul id="picks" class="books"></ul>
+  </section>
+
+  <section id="orders" hidden>
+    <div class="heading"><h2>On order at my libraries</h2><button id="close-orders">Close</button></div>
+    <form id="orders-form" class="card">
+      <div class="fields">
+        <div><label for="orders-who">For</label><select id="orders-who"><option value="">Everyone</option><option value="little">Toddler: picture and board books</option><option value="kids">All children’s books</option><option value="teens">Teens</option><option value="adults">Adults</option></select></div>
+        <div><label for="orders-format">Format</label><select id="orders-format"><option value="">Any format</option><option value="print">Print</option><option value="ebook">Ebook</option><option value="audiobook">Audiobook</option></select></div>
+        <div><label for="orders-sort">First</label><select id="orders-sort"><option value="line">Shortest line</option><option value="date">Soonest release</option></select></div>
+      </div>
+      <label class="check"><input type="checkbox" id="orders-week"> New this week: only what was added in the last 7 days</label>
+      <label for="orders-text">Title or author</label>
+      <div class="inline"><input id="orders-text" type="search" autocomplete="off" maxlength="100"><button>Search</button></div>
+    </form>
+    <p id="orders-status" role="status"></p>
+    <ul id="orders-books" class="books"></ul>
+    <div class="actions" id="orders-more"></div>
   </section>
 
   <section id="series-section" hidden>

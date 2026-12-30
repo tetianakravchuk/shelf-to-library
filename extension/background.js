@@ -79,7 +79,16 @@ async function takeShelf(shelf) {
   });
   const news = newItems(items, holds, skipped);
   const waiting = news.filter((item) => item.kind === 'estimate').length;
-  return { signedIn, readable, changed, unread, waiting, deadlines: news.length - waiting };
+  const { pauseSeen = [] } = await chrome.storage.local.get('pauseSeen');
+  const ending = endingPauses(items, isoDate(new Date()), PAUSE_NOTE_DAYS).filter((i) => !pauseSeen.includes(i.id));
+  return { signedIn, readable, changed, unread, waiting, deadlines: news.length - waiting, paused: { ending: ending.length, first: ending[0]?.date } };
+}
+const PAUSE_NOTE_DAYS = 45; // the note on Libby comes earlier than the alert, since the reader is there already
+
+/** The note was read. It comes back for holds that get near their end later. */
+async function pausesSeen() {
+  const { libby } = await chrome.storage.local.get('libby');
+  await chrome.storage.local.set({ pauseSeen: endingPauses(libby?.items || [], isoDate(new Date()), PAUSE_NOTE_DAYS).map((i) => i.id) });
 }
 
 async function skipNewDates() {
@@ -312,6 +321,8 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message.type === 'check-soon') { checkSoon().then(reply, () => reply(null)); return true; }
   if (message.type === 'libby-skip') skipNewDates();
   if (message.type === 'watch-pages') { watchPages().then(() => reply(true), () => reply(false)); return true; }
+  if (message.type === 'libby-pauses-seen') pausesSeen();
+  if (message.type === 'open-pauses') openApp('?pauses=1');
   if (message.type === 'open-dates') openApp('?dates=1');
   if (message.type === 'open-app') openApp();
   if (message.type === 'check-alerts') { dailyCheck().then(reply, () => reply(null)); return true; }

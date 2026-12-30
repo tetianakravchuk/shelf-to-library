@@ -4,6 +4,24 @@ globalThis.stlUi = (() => {
   const link = (href, textContent) => el('a', { href, target: '_blank', rel: 'noreferrer', textContent });
   /** Only a link: hoopla does not let others read what it has. */
   const hoopla = ({ title, author }) => link(`https://www.hoopladigital.com/search?${new URLSearchParams({ q: `${title.replace(/\s*\([^()]*\)\s*$/, '').split(':')[0]} ${(author || '').trim().split(/\s+/).at(-1)}`.trim() })}`, 'Search hoopla');
+  const ASK = {
+    grafton: 'https://docs.google.com/forms/d/e/1FAIpQLSceZXdHPuPE9DN9te6oqqJyHKqIC7o9c9PMrUNbqKQE6BtO3Q/viewform',
+    boston: 'https://bpl.bibliocommons.com/suggested_purchases',
+  };
+  /** Opens the libraries' own suggestion pages with the title and author ready to paste. Nothing is filled in or sent. */
+  function askToBuy(book, libby = []) {
+    const words = [book.title.replace(/\s*\([^()]*#[^()]*\)\s*$/, ''), book.author].filter(Boolean).join(' by ');
+    const note = el('small', { role: 'status', textContent: `The title and author are copied for you to paste. Grafton’s form asks for your contact details if you want the hold.` });
+    const copying = (href, text) => Object.assign(link(href, text), { onclick: () => {
+      navigator.clipboard.writeText(words).then(() => { note.textContent = `Copied: ${words}`; }, () => { note.textContent = `Copy this yourself: ${words}`; });
+    } });
+    const box = el('div', { hidden: true, className: 'ask' },
+      el('div', {}, copying(ASK.grafton, 'Grafton’s suggestion form')), el('div', {}, copying(ASK.boston, 'Boston’s suggestion page'), ' (sign in, up to 20 a month)'),
+      libby.map(({ name, url }) => el('div', {}, link(url, `Search ${name} in Libby`))),
+      libby.length ? el('small', { textContent: 'Ebook or audiobook: at the end of Libby’s results tap “deep search”, then “Notify Me”.' }) : null, note);
+    const button = el('button', { type: 'button', textContent: 'Ask my library to buy it', ariaExpanded: 'false', onclick: () => { box.hidden = !box.hidden; button.ariaExpanded = String(!box.hidden); } });
+    return el('div', {}, button, box);
+  }
   const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   /** Days while they are worth counting, then weeks. Our own guesses are never more exact than weeks. */
   const waitText = ({ waitDays, waitIsGuess }) => waitIsGuess || waitDays > 60 ? `about ${count(Math.max(1, Math.round(waitDays / 7)), 'week')}` : `about ${count(Math.max(1, waitDays), 'day')}`;
@@ -69,7 +87,7 @@ globalThis.stlUi = (() => {
       const catalog = line(look, label, branch || printLibrary, link(answer.printUrl, 'Open catalog'), note);
       if (onShelf) list.unshift(catalog); else list.push(catalog);
     }
-    if (answer.kind === 'missing') list.push(el('p', {}, el('span', { className: 'no', textContent: 'Not found at your libraries' })));
+    if (answer.kind === 'missing') list.push(el('p', {}, el('span', { className: 'no', textContent: 'Not found at your libraries' })), askToBuy(answer));
     if (answer.title) list.push(el('p', {}, hoopla(answer)));
     return list;
   }
@@ -156,5 +174,5 @@ globalThis.stlUi = (() => {
     }
   }
 
-  return { el, link, hoopla, count, waitText, stock, send, STYLE, chooser, lines, Checker };
+  return { el, link, hoopla, askToBuy, count, waitText, stock, send, STYLE, chooser, lines, Checker };
 })();

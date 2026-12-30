@@ -401,3 +401,18 @@ test('coming soon: series, shortest line and next month', async () => {
   assert.deepEqual([ahead.month, ahead.items.length], ['2027-01', 1]);
   assert.deepEqual(monthAlert(ahead), { title: '1 book comes out in January 2027', message: 'Reeds. Place your holds early.' });
 });
+
+test('on order: what is asked, and how books are grouped and sorted', async () => {
+  const { groupOrders, orderCatalog, printOrdersQuery, sortOrders, digitalFits } = await import('../extension/lib/onorder.js');
+  assert.equal(orderCatalog({ system: 'overdrive', key: 'bpl' }), 'bostonpl');
+  assert.equal(orderCatalog({ system: 'overdrive', key: 'cwmars' }), null);
+  const little = printOrdersQuery({ who: 'little', week: true, page: 2 });
+  assert.deepEqual([little.get('f_ON_ORDER'), little.get('f_FORMAT'), little.get('f_NEWLY_ACQUIRED'), little.get('page')], ['true', 'PICTURE_BOOK|BOARD_BK', 'PAST_7_DAYS', '2']);
+  assert.deepEqual([printOrdersQuery({ who: 'kids', text: 'reeds' }).get('f_AUDIENCE'), printOrdersQuery({ text: 'reeds' }).get('query')], ['juvenile', 'reeds']);
+  const book = (title, holds, copies, release, more) => ({ title, author: 'Ada Finch', edition: { url: `${title}${more?.format}`, format: 'print', audience: 'kids', holds, copies, release, ...more } });
+  const rows = groupOrders([book('Reeds', 30, 3, '2027-03-01'), book('Reeds', 1, 1, '2027-02-01', { format: 'ebook' }), book('Mud', 0, 2), book('Sand', 0, 9), book('Clay', 0, 9, '', { noHolds: true })]);
+  assert.deepEqual([rows.length, rows[0].date, rows[0].editions.length], [4, '2027-02-01', 2]);
+  assert.deepEqual(sortOrders(rows).map((r) => r.title), ['Sand', 'Mud', 'Reeds', 'Clay']);
+  assert.equal(sortOrders(rows, 'date')[0].title, 'Reeds');
+  assert.ok(digitalFits({ who: 'kids', text: 'finch ree' })(book('Reeds', 1, 1)) && !digitalFits({ who: 'adults' })(book('Reeds', 1, 1)) && !digitalFits({ format: 'ebook' })(book('Reeds', 1, 1)));
+});

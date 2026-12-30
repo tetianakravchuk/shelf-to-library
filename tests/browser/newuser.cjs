@@ -19,6 +19,9 @@ async function start(name, { granted } = {}) {
   await c.route(/^https:/, (r) => {
     const u = new URL(r.request().url());
     if (u.host === 'locate.libbyapp.com') return r.fulfill({ json: { branches: decodeURIComponent(u.pathname).endsWith('/Hoboken') ? [{ city: 'Hoboken', regionCode: 'NJ', systems: [{ fulfillmentId: 'bergencountynj', name: 'BCCLS' }] }] : [] } });
+    if (u.host === 'gateway.bibliocommons.com' && x.bibs) { x.bibAsked = u.searchParams; const n = Number(u.searchParams.get('page')); return r.fulfill({ json: { catalogSearch: { pagination: { count: x.bibs.length, page: n, pages: Math.ceil(x.bibs.length / 25) } }, entities: { bibs: Object.fromEntries(x.bibs.slice((n - 1) * 25, n * 25).map((b, i) => [`S${n}x${i}`, b])) } } }); }
+    if (['docs.google.com', 'bpl.bibliocommons.com'].includes(u.host)) return r.fulfill({ contentType: 'text/html', body: '<body>' });
+    if (u.host === 'thunder.api.overdrive.com' && u.searchParams.get('showOnlyPrerelease')) { x.orderAsks = (x.orderAsks || 0) + 1; const list = x.catalogs?.[u.pathname.split('/')[3]] || []; return r.fulfill({ json: { items: list, totalItems: list.length } }); }
     if (u.host === 'thunder.api.overdrive.com' && x.asked) { x.asked.push(u.searchParams.get('query')); return r.fulfill({ json: { items: (x.catalogs?.[u.pathname.split('/')[3]] || x.catalog).filter((i) => i.title.toLowerCase().split(' ').some((w) => u.searchParams.get('query').toLowerCase().includes(w)) || i.firstCreatorName === u.searchParams.get('query')) } }); }
     if (u.host === 'thunder.api.overdrive.com') return r.fulfill({ json: u.pathname.endsWith('/media') ? { items: /moon/i.test(u.searchParams.get('query')) ? [item('3', 'Moon Soup', 'Lee Park')] : [] } : { preferredKey: 'bccls', name: 'BCCLS' } });
     if (u.host === 'libbyapp.com') {
@@ -179,9 +182,40 @@ async function betterSoon() {
   await x.c.close();
 }
 
+async function onOrder() {
+  const x = await start('order', { granted: true }); const now = Date.now();
+  const item = (id, title, name, kind, holds, copies) => ({ id, title, firstCreatorName: name, type: { id: kind }, ownedCopies: copies, holdsCount: holds, isOwned: true, isPreReleaseTitle: true, estimatedReleaseDate: '2030-05-04T04:00:00Z' });
+  x.catalogs = { cwmars: [item('1', 'Quiet Rivers', 'Dan Sato', 'ebook', 90, 3), item('2', 'Loud Rivers', 'Dan Sato', 'audiobook', 1, 1)], bpl: [] };
+  x.bibs = Array.from({ length: 30 }, (_, i) => ({ briefInfo: { title: i ? `Boats ${i}` : 'Quiet Rivers', authors: [i ? 'Finch, Ada' : 'Sato, Dan'], format: 'PICTURE_BOOK', superFormats: ['BOOKS'], publicationDate: '20300601', audiences: ['JUVENILE'] }, availability: { statusType: 'ON_ORDER', localisedStatus: i === 5 ? 'ON_ORDER_NOT_HOLDABLE' : 'ON_ORDER', heldCopies: i === 7 ? 0 : 40, totalCopies: 10 } }));
+  x.asked = []; x.catalog = [];
+  await x.sw.evaluate((v) => chrome.storage.local.set(v), { setup: 'done', active: 'me', libraries: [{ system: 'overdrive', key: 'cwmars', name: 'CW MARS', place: '' }, { system: 'overdrive', key: 'bpl', name: 'Boston', place: '' }],
+    profiles: [{ id: 'me', name: 'Me', source: 'list', formats: ['ebook'] }], 'books:me': { at: 1, books: [{ id: 'list-1', title: 'Old Oak', author: 'Lee Park', cover: '' }] } });
+  const p = await x.open('app.html'); await p.waitForSelector('#everything:visible');
+  await p.waitForTimeout(400); ok('order: nothing is asked before it is opened', !x.orderAsks && !x.bibAsked);
+  await p.click('#open-orders'); await shown(p, '#orders-status', /2 ebooks and audiobooks. 25 of 30 print books at Boston.*CW MARS print is not included/);
+  const first = (n) => p.locator('#orders-books > li').nth(n).textContent();
+  ok('order: shortest line first, one row per book', /Boats 7/.test(await first(0)) && /Loud Rivers/.test(await first(1)) && /Quiet Rivers.*Boston.*CW MARS/.test(await p.textContent('#orders-books')) && await p.locator('#orders-books > li').count() === 26);
+  ok('order: a book without holds yet stands last', /Boats 5.*no holds yet/.test(await p.locator('#orders-books > li').last().textContent()));
+  await p.screenshot({ path: '/tmp/e2e/shots/o-order.png' });
+  await p.click('#orders-more button'); await shown(p, '#orders-status', /30 of 30 print/); ok('order: next page, ebooks not asked again', x.orderAsks === 2 && await p.locator('#orders-more button').count() === 0);
+  await p.selectOption('#orders-who', 'little'); await shown(p, '#orders-status', /^25 of 30/); ok('order: toddler books', x.bibAsked.get('f_FORMAT') === 'PICTURE_BOOK|BOARD_BK' && x.orderAsks === 2);
+  await p.check('#orders-week'); await p.waitForTimeout(400); ok('order: new this week', x.bibAsked.get('f_NEWLY_ACQUIRED') === 'PAST_7_DAYS');
+  // ask to buy
+  await x.c.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await p.click('#close-orders'); await p.click('#check'); await shown(p, '#status', /^Checked 1 book/); await p.locator('#filters button', { hasText: 'All' }).click();
+  await p.click('#books button:has-text("Ask my library")'); const [form] = await Promise.all([x.c.waitForEvent('page'), p.click('text=Grafton’s suggestion form')]); await form.waitForLoadState();
+  await p.bringToFront(); await shown(p, '#books', /Copied: Old Oak by Lee Park/); ok('buy: form opens, title and author copied', form.url().startsWith('https://docs.google.com/forms/') && await p.evaluate(() => navigator.clipboard.readText()) === 'Old Oak by Lee Park');
+  await p.screenshot({ path: '/tmp/e2e/shots/o-buy.png' });
+  // note on Libby about paused holds
+  x.libby.cards = [{ cardId: '900' }]; x.libby.titles = [{ titleId: '5', title: 'Tall Grass', format: 'ebook' }]; x.libby.holds = [{ titleId: '5', cardId: '900', websiteId: '1', suspendTime: now + 33 * DAY, holding: { estimatedPosition: 1 } }];
+  const N = '#shelf-to-library-dates'; const l = await x.open('https://libbyapp.com/shelf'); await shown(l, N, /1 paused hold will be lost soon.*The first ends/); ok('libby: note about paused holds', true); await l.screenshot({ path: '/tmp/e2e/shots/o-libby.png' });
+  await l.click(`${N} button:has-text("Not now")`); await l.waitForTimeout(300); await l.reload(); await l.waitForTimeout(900); ok('libby: the note is not repeated', await l.locator(N).count() === 0);
+  await x.c.close();
+}
+
 (async () => {
   fs.mkdirSync('/tmp/e2e/shots', { recursive: true });
-  const done = await Promise.allSettled([newReader(), updated(), libby(), comingAndStores(), betterSoon()]);
+  const done = await Promise.allSettled([newReader(), updated(), libby(), comingAndStores(), betterSoon(), onOrder()]);
   for (const d of done) if (d.status === 'rejected') { console.log('FAIL', String(d.reason).slice(0, 700)); process.exitCode = 1; }
   ok('no errors or other hosts', !errs.length); if (errs.length) console.log(errs);
   process.exit();

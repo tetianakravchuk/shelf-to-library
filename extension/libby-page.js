@@ -47,7 +47,7 @@
 
   function draw(reply) {
     if (!reply) return hide();
-    const { deadlines, waiting, changed, unread, signedIn, readable } = reply;
+    const { deadlines, waiting, changed, unread, signedIn, readable, paused } = reply;
     const close = button('Close', hide);
     if (!signedIn) return show('Sign in to Libby to get your dates', 'Once your library card is here, your due dates show up by themselves.', close);
     if (!readable) return show('Your dates could not be read', 'Libby may have changed its page. The dates you saved stay as they are.', close);
@@ -57,6 +57,11 @@
     if (deadlines) return show(`Add ${count(deadlines, 'date')} to your calendar?`, `Due dates and holds that are ready.${waiting ? ` Also ${count(waiting, 'waiting hold')}.` : ''}${missing}`, open, later);
     if (waiting) return show(`${count(waiting, 'waiting hold')} found`, `Nothing is due. Add a date for when they may be ready?${missing}`, open, later);
     if (changed) return show(`${count(changed, 'date')} updated from Libby`, `If the old date is on your calendar already, add the new one.${missing}`, button('Show', () => { hide(); chrome.runtime.sendMessage({ type: 'open-dates' }); }, 'main'), close);
+    if (paused?.ending) {
+      const seen = button('Not now', () => { hide(); chrome.runtime.sendMessage({ type: 'libby-pauses-seen' }); });
+      const list = button('Show them', () => { hide(); chrome.runtime.sendMessage({ type: 'open-pauses' }); }, 'main');
+      return show(`${count(paused.ending, 'paused hold')} will be lost soon`, `Libby drops a hold after a year of pause. The first ends ${new Date(`${paused.first}T12:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}. Press Unsuspend on the books you want now.${missing}`, list, seen);
+    }
     if (missing) return show('Some dates are missing', missing.trim(), close);
     hide();
   }

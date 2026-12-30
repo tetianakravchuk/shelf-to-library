@@ -99,3 +99,4 @@ details .setup, details .fields { margin-top: 12px; }
 .month h3 { margin: 0; font-size: 15px; }
 .best { margin-left: 8px; font-size: 13px; color: var(--accent); }
 .plain { border: 0; padding: 0; background: none; color: var(--accent); text-decoration: underline; font-size: inherit; }
+.ask { padding: 6px 0; }

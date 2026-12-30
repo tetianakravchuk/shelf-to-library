@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Shelf to Library",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "See which books on your family's lists your library has, and put holds and due dates on your calendar.",
   "minimum_chrome_version": "111",
   "action": {
@@ -42,7 +42,10 @@
     "https://catalog.cwmars.org/*"
   ],
   "optional_host_permissions": [
-    "https://libbyapp.com/*"
+    "https://libbyapp.com/*",
+    "https://www.amazon.com/*",
+    "https://www.barnesandnoble.com/*",
+    "https://bookshop.org/*"
   ],
   "icons": {
     "16": "icons/16.png",

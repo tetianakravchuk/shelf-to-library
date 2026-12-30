@@ -141,6 +141,7 @@ export function readOverdrive(data, book, library) {
         waitDays: available ? 0 : exact ? item.estimatedWaitDays : guessWait(item.holdsCount, item.ownedCopies),
         waitIsGuess: !available && !exact,
         url: libbyUrl(library.key, item.id),
+        ...(item.isPreReleaseTitle && item.estimatedReleaseDate ? { release: item.estimatedReleaseDate.slice(0, 10) } : {}),
         ...describe(item),
       };
     });
@@ -166,6 +167,8 @@ export function readBiblioCommons(data, book, library) {
       waitDays: available ? 0 : guessWait(availability.heldCopies, availability.totalCopies),
       waitIsGuess: !available,
       url: `https://${library.key}.bibliocommons.com/v2/record/${id}`,
+      ...(/^\d{8}$/.test(info.publicationDate) ? { release: info.publicationDate.replace(/(....)(..)(..)/, '$1-$2-$3') } : {}),
+      ...(availability.statusType === 'ON_ORDER' ? { onOrder: true, noHolds: /NOT_HOLDABLE/.test(availability.localisedStatus) } : {}),
       audience: audienceOf((info.audiences || []).join(' ')), minutes: null, language: info.primaryLanguage || null, series: null,
     }];
   });
@@ -195,6 +198,30 @@ export async function lookUpBook(book, library) {
   const editions = [...(print.value || []).filter((e) => e.format === 'print'), ...digital.value];
   // Without the print answer, the rest is shown but asked again next time.
   return { at: Date.now(), editions, ...(print.status === 'rejected' ? { partial: true, refused: [403, 429].includes(print.reason?.status) } : {}) };
+}
+
+/** What a library already lists by an author before it is out. One page of the newest books is enough for that. */
+export async function fetchUpcomingBy(author, library, today = new Date().toISOString().slice(0, 10)) {
+  const readAs = (title, name, read) => read({ title, author: name }).filter((e) => e.release > today).map((edition) => ({ title, author, edition }));
+  const isTheirs = (names) => names.length > 0 && authorMatches(author, names);
+  const partner = library.system === 'overdrive' ? PRINT_PARTNERS[library.key] : library.key;
+  const digital = async () => {
+    if (library.system !== 'overdrive') return [];
+    const query = new URLSearchParams({ query: author, sortBy: 'releasedate', perPage: 24 });
+    query.append('mediaTypes', 'ebook');
+    query.append('mediaTypes', 'audiobook');
+    const { items = [] } = await getJson(`${THUNDER}/${library.key}/media?${query}`);
+    return items.filter((i) => i.isPreReleaseTitle && isTheirs([i.firstCreatorName].filter(Boolean)))
+      .flatMap((i) => readAs(i.title, i.firstCreatorName, (book) => readOverdrive({ items: [i] }, book, library)));
+  };
+  const print = async () => {
+    if (!partner) return [];
+    const data = await getJson(`${GATEWAY}/${partner}/bibs/search?${new URLSearchParams({ query: author, searchType: 'author', sort: 'NEWLY_ACQUIRED' })}`);
+    return Object.entries(data.entities?.bibs || {}).filter(([, bib]) => isTheirs(bib.briefInfo?.authors || []))
+      .flatMap(([id, bib]) => readAs(bib.briefInfo.title, bib.briefInfo.authors[0], (book) => readBiblioCommons({ entities: { bibs: { [id]: bib } } }, book, { key: partner })))
+      .filter(({ edition }) => library.system !== 'overdrive' || edition.format === 'print');
+  };
+  return (await Promise.all([print(), digital()])).flat();
 }
 
 /** A renamed book has one name in a library. Several different ones are the volumes of a series, so none is certain. */

@@ -293,3 +293,52 @@ test('a town with its state is found', async () => {
     for (const text of ['Austin, TX', 'Austin TX', 'austin, texas']) assert.deepEqual((await findLibraries(text)).map((l) => l.key), ['austin'], text);
   } finally { globalThis.fetch = real; }
 });
+
+test('only a full date makes a shelf book upcoming', async () => {
+  const { publicationDate } = await import('../extension/lib/goodreads.js');
+  assert.deepEqual(['Aug 17, 2027', 'Jan 5, 2027', '2027', 'May 2027', 'unknown', ''].map(publicationDate), ['2027-08-17', '2027-01-05', '', '', '', '']);
+});
+
+test('coming books: first sight is quiet, a new listing is news, silence keeps the last answer', async () => {
+  const { findComing, soonAlert, favoriteAuthors } = await import('../extension/lib/soon.js');
+  const libraries = [{ system: 'overdrive', key: 'a', name: 'A' }, { system: 'overdrive', key: 'b', name: 'B' }];
+  const hold = { format: 'ebook', url: 'u', holds: 3, copies: 1, release: '2027-03-01' };
+  const shelf = [{ id: '1', title: 'Night Garden (Garden, #2)', author: 'Ada Finch', date: '2027-03-01' }, { id: '2', title: 'Long Out', author: 'Lee Park', date: '2020-01-01' }];
+  let listed = {}; let theirs = []; let broken = '';
+  const look = async (book, library) => { if (library.key === broken) throw new Error('x'); return { editions: listed[library.key] || [] }; };
+  const by = async (author, library) => { if (library.key === broken) throw new Error('x'); return library.key === 'a' ? theirs : []; };
+  const run = (before, today = '2026-12-30') => findComing({ shelf, authors: ['Dan Sato'], libraries, before, today, look, by });
+  theirs = [{ title: 'Quiet Rivers', author: 'Dan Sato', edition: hold }];
+  const one = await run();
+  assert.deepEqual(one.items.map((i) => [i.title, i.editions.length]), [['Night Garden', 0], ['Quiet Rivers', 1]]);
+  assert.equal(one.news.length, 0);
+  listed = { b: [hold], a: [{ ...hold, format: 'print', noHolds: true }] };
+  theirs = [...theirs, { title: 'Tall Grass', author: 'Dan Sato', edition: hold }];
+  const two = await run(one);
+  assert.deepEqual(two.news.map((n) => [n.title, n.places]), [['Night Garden', ['B']], ['Tall Grass', ['A']]]);
+  assert.match(soonAlert(two.news).message, /Night Garden \(B\), Tall Grass \(A\)/);
+  assert.equal((await run(two)).news.length, 0, 'told once');
+  broken = 'b';
+  const three = await run(two);
+  assert.deepEqual([three.failed, three.items[0].editions.length], [2, 2]);
+  broken = '';
+  listed.a[0].noHolds = false;
+  assert.deepEqual((await run(two)).news.map((n) => n.places), [['A']], 'holds opened');
+  assert.equal((await run(two, '2027-03-01')).items.length, 0, 'books that are out leave the list');
+  assert.deepEqual(favoriteAuthors([...shelf, ...shelf, { author: 'Lee Park' }], ['ada finch']), ['Lee Park']);
+});
+
+test('what a library lists by an author before release', async () => {
+  const { fetchUpcomingBy } = await import('../extension/lib/libraries.js');
+  const real = globalThis.fetch;
+  const item = (title, name, extra) => ({ id: '1', title, firstCreatorName: name, type: { id: 'ebook' }, isOwned: true, isPreReleaseTitle: true, estimatedReleaseDate: '2027-05-04T04:00:00Z', ...extra });
+  const bib = (title, name, date, more) => ({ briefInfo: { title, authors: [name], format: 'BK', superFormats: ['BOOKS'], publicationDate: date }, availability: { statusType: 'ON_ORDER', localisedStatus: 'ON_ORDER', ...more } });
+  globalThis.fetch = async (url) => new Response(JSON.stringify(url.includes('bibliocommons')
+    ? { entities: { bibs: { S1: bib('Next Year', 'Finch, Ada', '20270504'), S2: bib('Cannot Hold', 'Finch, Ada', '20270601', { localisedStatus: 'ON_ORDER_NOT_HOLDABLE' }), S3: bib('Old One', 'Finch, Ada', '2019'), S4: bib('Other', 'Park, Lee', '20270504') } } }
+    : { items: [item('Next Year', 'Ada Finch'), item('Out Already', 'Ada Finch', { isPreReleaseTitle: false }), item('About Ada Finch', 'Lee Park')] }));
+  try {
+    const found = await fetchUpcomingBy('Ada Finch', { system: 'overdrive', key: 'bpl' }, '2026-12-30');
+    assert.deepEqual(found.map((f) => [f.title, f.edition.format, f.edition.release, Boolean(f.edition.noHolds)]), [['Next Year', 'print', '2027-05-04', false], ['Cannot Hold', 'print', '2027-06-01', true], ['Next Year', 'ebook', '2027-05-04', false]]);
+    assert.equal((await fetchUpcomingBy('Ada Finch', { system: 'overdrive', key: 'cwmars' }, '2026-12-30')).length, 1);
+  } finally { globalThis.fetch = real; }
+});

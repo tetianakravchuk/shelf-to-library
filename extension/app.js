@@ -6,6 +6,8 @@ import { addDays, dayName, googleCalendarUrl, icsFile, isoDate, whatToDo } from 
 import { FAMILY, guessPerson, LIBBY_ACCESS, LIBBY_SHELF, newItems, skipKey } from './lib/libby.js';
 import { furthestRead, listText, parseList } from './lib/lists.js';
 import { atCatalogPace, BATCH, branchExists, CatalogRefused, checkPrint, PACE_MS } from './lib/print.js';
+import { STORES } from './lib/sites.js';
+import { favoriteAuthors, MAX_AUTHORS } from './lib/soon.js';
 import { BRANCHES } from './lib/branches.js';
 import { BOOKS, FORMATS, LOOKUP, PRINT, dropOldAnswers, libraryId, loadState, lookupKey, newId, printKey } from './lib/store.js';
 
@@ -615,7 +617,7 @@ const openLibby = () => chrome.tabs.create({ url: LIBBY_SHELF });
 async function turnOnLibby() {
   // Chrome shows its question only right after a click, so nothing may come before this line.
   if (!(await chrome.permissions.request(LIBBY_ACCESS))) return status('Libby was not turned on. You can still type dates in below.');
-  await chrome.runtime.sendMessage({ type: 'watch-libby' });
+  await chrome.runtime.sendMessage({ type: 'watch-pages' });
   await loadLibby();
   showLibby();
   openLibby();
@@ -691,6 +693,109 @@ function keep(rows) {
   setHolds([...state.holds, ...chosen.map(({ item: { card, ...item }, who }) => ({ ...item, profile: who.value || realPeople()[0].id }))]);
   showLibby();
   showBooks();
+}
+
+for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => $(b.dataset.go).scrollIntoView({ behavior: 'smooth' });
+
+// Coming soon
+
+const soon = { data: null, authors: [], busy: false, message: '' };
+
+async function loadSoon() {
+  const { soon: data = null, soonAuthors = [] } = await chrome.storage.local.get(['soon', 'soonAuthors']);
+  Object.assign(soon, { data, authors: soonAuthors });
+}
+
+const longDate = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+const holdsText = (e) => [e.copies && plural(e.copies, 'copy', 'copies'), e.holds != null && plural(e.holds, 'hold')].filter(Boolean).join(', ');
+
+async function lookForSoon() {
+  soon.busy = true;
+  soon.message = '';
+  showSoon();
+  const reply = await chrome.runtime.sendMessage({ type: 'check-soon' }).catch(() => null);
+  soon.busy = false;
+  soon.message = !reply ? 'The check did not finish. Try again in a minute.'
+    : [reply.shelfFailed && 'Goodreads could not be read, so sign in there first. Your shelf’s coming books are from the last check.', reply.failed && `${plural(reply.failed, 'lookup')} failed. Those will be tried again tomorrow.`].filter(Boolean).join(' ');
+  await loadSoon();
+  showSoon();
+}
+$('check-soon').onclick = lookForSoon;
+
+function setAuthors(authors) {
+  soon.authors = authors;
+  save({ soonAuthors: authors });
+  showSoon();
+}
+function addAuthor(name) {
+  if (soon.authors.some((a) => normalize(a) === normalize(name))) return;
+  if (soon.authors.length >= MAX_AUTHORS) { soon.message = `You can follow up to ${MAX_AUTHORS} authors. Remove one first.`; return showSoon(); }
+  soon.message = '';
+  setAuthors([...soon.authors, name].sort((a, b) => a.split(' ').at(-1).localeCompare(b.split(' ').at(-1))));
+}
+$('author-form').onsubmit = (event) => {
+  event.preventDefault();
+  const name = $('author').value.replace(/\s+/g, ' ').trim();
+  if (name.split(' ').length < 2) { soon.message = 'Write the first and last name.'; return showSoon(); }
+  $('author').value = '';
+  addAuthor(name);
+};
+
+/** A hold that Libby showed on the last visit. */
+const onHold = (e) => libby.found?.items.some((i) => e.url.endsWith(`/page-1/${i.titleId}`));
+
+function soonRow(item) {
+  const isNew = soon.data.fresh?.includes(item.key);
+  const catalog = printLibrary() && printSearchUrl(item, printLibrary(), '');
+  const order = { print: 0, ebook: 1, audiobook: 2 };
+  const editions = [...item.editions].sort((a, b) => order[a.format] - order[b.format]);
+  return el('li', {}, el('div', { className: 'blank' }), el('div', {},
+    item.id ? link(`https://www.goodreads.com/book/show/${item.id}`, item.title) : el('strong', { textContent: item.title }),
+    isNew ? el('span', { className: 'new', textContent: 'New' }) : null,
+    el('small', { textContent: `${item.author}${item.date ? `, out ${longDate(item.date)}` : ''}` }),
+    editions.map((e) => el('div', { className: 'edition' },
+      el('span', { className: `pill ${e.noHolds ? '' : 'yes'}`, textContent: `${e.format}: ${onHold(e) ? 'you have a hold' : e.noHolds ? 'ordered, no holds yet' : 'hold open'}` }),
+      el('span', {}, e.library, holdsText(e) ? el('small', { textContent: holdsText(e) }) : null),
+      onHold(e) ? null : link(e.url, e.noHolds ? 'Open library catalog' : e.format === 'print' ? 'Place hold in the library catalog' : 'Place hold in Libby'))),
+    editions.length ? null : el('small', { textContent: 'No library of yours lists it yet. You get an alert when one does.' }),
+    catalog ? el('div', { className: 'edition' }, el('span', {}, `Print at ${printLibrary().name}: not watched`), link(catalog, 'Look in its catalog')) : null));
+}
+
+function showSoon() {
+  const { data, authors } = soon;
+  $('check-soon').disabled = soon.busy;
+  $('authors').replaceChildren(...authors.map((name) => el('button', { textContent: `${name} ×`, ariaLabel: `Remove ${name}`, onclick: () => setAuthors(authors.filter((a) => a !== name)) })));
+  const ideas = favoriteAuthors([...new Map(Object.values(state.books).flat().map((b) => [b.id, b])).values()], authors);
+  $('author-ideas').replaceChildren(...(ideas.length ? [el('small', { textContent: 'Often on your shelf:' }), ...ideas.map((name) => el('button', { textContent: `+ ${name}`, onclick: () => addAuthor(name) }))] : []));
+  const added = authors.some((a) => !data?.seen?.includes(`author:${normalize(a)}`));
+  $('soon-status').textContent = soon.busy ? 'Looking at your shelf and libraries. This takes about half a minute…'
+    : [soon.message, added && 'Press “Look now” to include the authors you just added.',
+      data ? `Last looked ${new Date(data.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}. This repeats once a day while Chrome is open.` : 'Press “Look now” for the first check. After that it repeats once a day while Chrome is open.'].filter(Boolean).join(' ');
+  const items = [...(data?.items || [])].sort((a, b) => Boolean(data.fresh?.includes(b.key)) - Boolean(data.fresh?.includes(a.key)));
+  $('soon-books').replaceChildren(...items.map(soonRow));
+  if (data && !items.length) $('soon-books').append(el('p', { textContent: 'Nothing on your shelf or by these authors is announced yet.' }));
+  if (data?.fresh?.length) $('soon-books').prepend(el('p', {}, el('button', { textContent: 'Mark new ones as seen', onclick: () => { data.fresh = []; save({ soon: data }); showSoon(); } })));
+}
+
+// Bookstore pages
+
+async function showStores() {
+  const rows = await Promise.all(Object.entries(STORES).map(async ([id, { name, origins }]) => {
+    const box = el('input', { type: 'checkbox', checked: await chrome.permissions.contains({ origins }) });
+    box.onchange = async () => {
+      // Chrome shows its question only right after a click, so nothing may come before this.
+      if (box.checked) {
+        box.checked = await chrome.permissions.request({ origins });
+        if (box.checked) { await chrome.runtime.sendMessage({ type: 'watch-pages' }); status(`${name} is on. Open or reload a book there.`); }
+      } else {
+        await chrome.permissions.remove({ origins });
+        await chrome.scripting.unregisterContentScripts({ ids: [id] }).catch(() => { /* Chrome removed it already */ });
+        status(`${name} is off.`);
+      }
+    };
+    return el('label', { className: 'check' }, box, ` ${name}`);
+  }));
+  $('stores').replaceChildren(...rows);
 }
 
 // Settings
@@ -877,11 +982,13 @@ function render() {
   showBooks();
   showHolds();
   showLibby();
+  showSoon();
 }
 
 await dropOldAnswers();
 await loadAnswers();
 await loadLibby();
+await loadSoon();
 
 // Opened from someone's Goodreads page: show that person without saving them.
 const params = new URLSearchParams(location.search);
@@ -908,7 +1015,9 @@ placeSettings();
 if (params.has('settings')) $('settings').open = true;
 render();
 showNews();
+showStores();
 if (params.has('settings')) $('settings').scrollIntoView();
+if (params.has('soon')) $('soon').scrollIntoView();
 if (params.has('dates')) $('dates').scrollIntoView();
 if (params.get('find')) quickCheck(params.get('find'));
 
@@ -920,6 +1029,7 @@ chrome.storage.onChanged.addListener((changes) => {
     if (key === 'libraries' && JSON.stringify(newValue) !== JSON.stringify(state.libraries)) { state.libraries = newValue || []; render(); }
     // Libby was opened in another tab.
     if (key === 'holds' && JSON.stringify(newValue) !== JSON.stringify(state.holds)) { state.holds = newValue || []; showHolds(); showLibby(); }
+    if (key === 'soon' && !soon.busy) loadSoon().then(showSoon);
     if (key === 'libby' && JSON.stringify(newValue?.items) !== JSON.stringify(libby.found?.items)) loadLibby().then(showLibby);
   }
 });

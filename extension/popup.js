@@ -49,7 +49,8 @@ const openDates = () => openPage(chrome.runtime.getURL('app.html?dates=1'));
 /** What to pick up, borrow or take back in the next seven days, and for whom. */
 async function showWeek() {
   const { holds, profiles, libraries: mine } = await loadState();
-  const { libby, libbySkipped = [] } = await chrome.storage.local.get(['libby', 'libbySkipped']);
+  const { libby, libbySkipped = [], soon: upcoming } = await chrome.storage.local.get(['libby', 'libbySkipped', 'soon']);
+  const coming = upcoming?.fresh?.length || 0;
   const libbyOn = await chrome.permissions.contains(LIBBY_ACCESS);
   if (!mine.length && !holds.length) return week.replaceChildren(); // a new reader chooses a library first
   const fresh = newItems(libby?.items || [], holds, libbySkipped).filter((item) => item.kind !== 'estimate').length;
@@ -69,6 +70,7 @@ async function showWeek() {
     ...(rows.length ? rows : [el('p', { textContent: holds.length ? 'Nothing to pick up or take back.' : 'No dates saved yet.' })]),
     ...(more > 0 ? [el('p', {}, el('small', { textContent: `and ${count(more, 'more date')}` }))] : []),
     ...(fresh ? [el('p', {}, el('b', { textContent: `${count(fresh, 'new date')} from Libby ` }), el('button', { className: 'main', textContent: 'Show', onclick: openDates }))] : []),
+    ...(coming ? [el('p', {}, el('b', { textContent: `${count(coming, 'coming book')} to put on hold ` }), el('button', { className: 'main', textContent: 'Show', onclick: () => openPage(chrome.runtime.getURL('app.html?soon=1')) }))] : []),
     el('p', {}, el('small', {}, read,
       libbyOn ? el('a', { href: LIBBY_SHELF, target: '_blank', rel: 'noreferrer', textContent: 'Open Libby to update' }) : el('button', { textContent: 'Get due dates from Libby', onclick: openDates }),
       ' ', holds.length ? el('button', { textContent: 'All dates', onclick: openDates }) : null)));

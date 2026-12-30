@@ -86,3 +86,9 @@ details .setup, details .fields { margin-top: 12px; }
 .find li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 0; }
 .find ul { max-height: 260px; overflow: auto; }
 .find .main { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+
+#soon > .card { margin-bottom: 12px; }
+.tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0; }
+.tags:empty { display: none; }
+.tags button { padding: 3px 10px; font-size: 14px; border-radius: 14px; }
+.new { display: inline-block; background: var(--accent); color: var(--on-accent); border-radius: 10px; padding: 0 8px; font-size: 12px; font-weight: 600; margin-left: 6px; }

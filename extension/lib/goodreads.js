@@ -15,6 +15,13 @@ const shelfUrl = (user, shelf, page) =>
 /** "Wallace, David Foster" -> "David Foster Wallace" */
 export const flipName = (name) => name.replace(/^([^,]+),\s*(.+)$/, '$2 $1');
 
+/** "Aug 17, 2027" -> "2027-08-17". A bare year or month says too little to call a book upcoming on a certain day. */
+export function publicationDate(text) {
+  const m = text.trim().match(/^([A-Z][a-z]{2}) (\d{1,2}), (\d{4})$/);
+  const month = m ? 'JanFebMarAprMayJunJulAugSepOctNovDec'.indexOf(m[1]) / 3 + 1 : 0;
+  return month >= 1 ? `${m[3]}-${String(month).padStart(2, '0')}-${m[2].padStart(2, '0')}` : '';
+}
+
 /** Reads one shelf page. Returns null when the page is not a shelf. */
 export function parseShelf(html) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -30,6 +37,7 @@ export function parseShelf(html) {
       title: (link?.getAttribute('title') || link?.textContent || '').replace(/\s+/g, ' ').trim(),
       author: flipName((row.querySelector('td.author .value a')?.textContent || '').replace(/\s+/g, ' ').trim()),
       cover: row.querySelector('td.cover img')?.getAttribute('src') || '',
+      date: publicationDate(row.querySelector('td.date_pub .value')?.textContent || ''),
     };
   }).filter((book) => book.id && book.title);
   return { books, shelves: [...new Set(shelves)] };
@@ -65,4 +73,11 @@ export async function fetchShelf(user, shelf) {
     if (books.size === before || found.books.length < 100) break;
   }
   return [...books.values()];
+}
+
+/** The newest hundred books of a shelf, which hold every book that is not out yet. `parse` reads the page's HTML. */
+export async function fetchNewest(user, shelf, parse = parseShelf) {
+  const found = await parse(await (await open(`${shelfUrl(user, shelf, 1)}&sort=date_pub&order=d`)).text());
+  if (!found?.shelves.includes(shelf)) throw new Error('Goodreads did not show this shelf.');
+  return found.books;
 }

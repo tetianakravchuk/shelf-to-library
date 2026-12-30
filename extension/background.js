@@ -4,6 +4,11 @@ import { parseList } from './lib/lists.js';
 import { combine, isFresh, PRINT_FRESH_MS } from './lib/answers.js';
 import { atCatalogPace, CatalogRefused, checkPrint } from './lib/print.js';
 import { LIBBY_ACCESS, mergeShelf, newItems, readShelf, skipKey } from './lib/libby.js';
+import { isStore, STORES } from './lib/sites.js';
+import { fetchNewest, findOwnId, parseGoodreadsUser } from './lib/goodreads.js';
+import { findComing, isUpcoming, soonAlert } from './lib/soon.js';
+import { isoDate } from './lib/calendar.js';
+import { normalize } from './lib/match.js';
 import { alertText, findNewlyAvailable } from './lib/alerts.js';
 
 const DAILY = 'daily-check';
@@ -22,7 +27,7 @@ async function schedule() {
 }
 chrome.runtime.onInstalled.addListener(({ reason }) => {
   schedule();
-  watchLibby(); // an update clears page scripts that were added later
+  watchPages(); // an update clears page scripts that were added later
   // Works on every website without asking for access to any: Chrome hands over only the highlighted words.
   chrome.contextMenus.removeAll(() => chrome.contextMenus.create({ id: 'check-selection', title: 'Check “%s” at my library', contexts: ['selection'] }));
   if (reason === 'install') openApp();
@@ -40,18 +45,23 @@ chrome.contextMenus.onClicked.addListener(({ menuItemId, selectionText }) => {
   const text = (selectionText || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if (menuItemId === 'check-selection' && text) openApp(`?${new URLSearchParams({ find: text })}`);
 });
-chrome.runtime.onStartup.addListener(() => { schedule(); watchLibby(); });
-chrome.permissions.onAdded.addListener(() => watchLibby());
+chrome.runtime.onStartup.addListener(() => { schedule(); watchPages(); });
+chrome.permissions.onAdded.addListener(() => watchPages());
 
 // Dates from the reader's own Libby page
 
-const LIBBY_SCRIPT = { id: 'libby', matches: LIBBY_ACCESS.origins, js: ['ui.js', 'libby-page.js'], runAt: 'document_idle' };
+const PAGE_SCRIPTS = [
+  { id: 'libby', matches: LIBBY_ACCESS.origins, js: ['ui.js', 'libby-page.js'], runAt: 'document_idle' },
+  ...Object.entries(STORES).map(([id, { origins }]) => ({ id, matches: origins, js: ['ui.js', 'store-page.js'], runAt: 'document_idle' })),
+];
 
-/** Libby is read only when the reader has allowed the site, which Chrome asks after a click. */
-async function watchLibby() {
-  if (!(await chrome.permissions.contains(LIBBY_ACCESS))) return;
-  if ((await chrome.scripting.getRegisteredContentScripts({ ids: ['libby'] })).length) return;
-  try { await chrome.scripting.registerContentScripts([LIBBY_SCRIPT]); } catch { /* two events at once: it is there already */ }
+/** Libby and the bookstores are read only when the reader has allowed the site, which Chrome asks after a click. */
+async function watchPages() {
+  for (const script of PAGE_SCRIPTS) {
+    if (!(await chrome.permissions.contains({ origins: script.matches }))) continue;
+    if ((await chrome.scripting.getRegisteredContentScripts({ ids: [script.id] })).length) continue;
+    try { await chrome.scripting.registerContentScripts([script]); } catch { /* two events at once: it is there already */ }
+  }
 }
 
 /** Updates the saved dates, keeps the rest for the reader to look at, and says what the note on the page should tell. */
@@ -89,8 +99,48 @@ async function dailyCheck() {
   return news.length;
 }
 
-chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === DAILY) dailyCheck(); });
-chrome.notifications.onClicked.addListener((id) => { chrome.notifications.clear(id); openApp('?news=1'); });
+// Coming soon: books on the shelf that are not out yet, and new ones by chosen authors
+
+let soonRunning = null;
+/** One check at a time. The answer says how many books can newly be put on hold, and whether Goodreads could be read. */
+function checkSoon() {
+  soonRunning ||= runSoon().finally(() => { soonRunning = null; });
+  return soonRunning;
+}
+
+async function runSoon() {
+  const state = await loadState();
+  const { soon: before = {}, soonAuthors = [] } = await chrome.storage.local.get(['soon', 'soonAuthors']);
+  if (!state.libraries.length) return { news: 0, failed: 0 };
+  const today = isoDate(new Date());
+  let shelf = before.shelf || [];
+  let shelfFailed = false;
+  try {
+    const found = new Map();
+    for (const p of state.profiles.filter((x) => x.source === 'goodreads')) {
+      const user = parseGoodreadsUser(p.user) || await findOwnId();
+      for (const name of p.shelf.split(',').map((x) => x.trim()).filter(Boolean)) {
+        for (const book of await fetchNewest(user, name, (html) => askHidden({ type: 'parse-shelf', html }))) if (isUpcoming(book, today)) found.set(book.id, book);
+      }
+    }
+    shelf = [...found.values()];
+  } catch { shelfFailed = true; /* signed out of Goodreads: go on with the books known from last time */ }
+  const { news, failed, ...result } = await findComing({ shelf, authors: soonAuthors, libraries: state.libraries, before, today });
+  await chrome.storage.local.set({ soon: { at: Date.now(), shelf, shelfFailed, ...result } });
+  if (news.length && state.alerts) await chrome.notifications.create('soon', { type: 'basic', iconUrl: 'icons/128.png', ...soonAlert(news) });
+  return { news: news.length, failed, shelfFailed };
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === DAILY) dailyCheck().catch(() => {}).then(checkSoon).catch(() => {});
+});
+chrome.notifications.onClicked.addListener((id) => { chrome.notifications.clear(id); openApp(id === 'soon' ? '?soon=1' : '?news=1'); });
+
+/** The one book of a bookstore page. */
+async function checkStoreBook({ title, author }) {
+  const book = { title: String(title).slice(0, 300), author: String(author).slice(0, 100) };
+  return checkBooks([{ id: `store-${normalize(`${book.title} ${book.author}`).replace(/ /g, '-')}`, ...book }], true, false);
+}
 
 /** Answers for books on a Goodreads page: from saved results, and from the libraries when `ask` is set. */
 async function checkBooks(books, ask, again) {
@@ -137,12 +187,13 @@ async function checkBooks(books, ask, again) {
 // The print catalog refuses visitors who read many pages, so page visits may use only part of what it lets through.
 const PRINT_PER_HOUR = 8;
 
-async function parseHidden(html, book) {
+async function askHidden(message) {
   try {
-    await chrome.offscreen.createDocument({ url: 'offscreen.html', reasons: ['DOM_PARSER'], justification: 'Reads the library catalog page' });
+    await chrome.offscreen.createDocument({ url: 'offscreen.html', reasons: ['DOM_PARSER'], justification: 'Reads catalog and shelf pages' });
   } catch { /* it is open already */ }
-  return (await chrome.runtime.sendMessage({ type: 'parse-print', html, book }))?.answer;
+  return (await chrome.runtime.sendMessage(message))?.answer;
 }
+const parseHidden = (html, book) => askHidden({ type: 'parse-print', html, book });
 
 /** Print for the one book whose page is open. Says 'done', 'later' (too many this hour), 'paused' (refused) or 'failed'. */
 async function checkOpenBook(book, tabId, asked) {
@@ -206,8 +257,10 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     chrome.action.setBadgeText({ tabId: sender.tab.id, text: String(message.text).slice(0, 4) });
   }
   if (message.type === 'libby-shelf' && sender.url?.startsWith('https://libbyapp.com/')) { takeShelf(message.shelf).then(reply, () => reply(null)); return true; }
+  if (message.type === 'check-store' && isStore(sender.url)) { checkStoreBook(message).then(reply, () => reply(null)); return true; }
+  if (message.type === 'check-soon') { checkSoon().then(reply, () => reply(null)); return true; }
   if (message.type === 'libby-skip') skipNewDates();
-  if (message.type === 'watch-libby') { watchLibby().then(() => reply(true), () => reply(false)); return true; }
+  if (message.type === 'watch-pages') { watchPages().then(() => reply(true), () => reply(false)); return true; }
   if (message.type === 'open-dates') openApp('?dates=1');
   if (message.type === 'open-app') openApp();
   if (message.type === 'check-alerts') { dailyCheck().then(reply, () => reply(null)); return true; }

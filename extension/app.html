@@ -83,6 +83,8 @@
     <button id="edit-person">Edit person</button>
     <button id="open-picker" aria-expanded="false">What can we get today?</button>
     <button id="next-series">Next in series</button>
+    <button data-go="soon">Coming soon</button>
+    <button data-go="dates">Due dates</button>
   </div>
   <p id="status" role="status"></p>
 
@@ -113,6 +115,20 @@
     </div>
     <div class="actions" id="print-actions"></div>
     <ul id="books" class="books"></ul>
+  </section>
+
+  <section id="soon">
+    <div class="heading"><h2>Coming soon</h2><button id="check-soon">Look now</button></div>
+    <div class="card">
+      <form id="author-form">
+        <label for="author">Authors you never want to miss</label>
+        <div class="inline"><input id="author" autocomplete="off" maxlength="60" placeholder="First and last name"><button>Add</button></div>
+      </form>
+      <div id="authors" class="tags"></div>
+      <div id="author-ideas" class="tags"></div>
+      <small id="soon-status" role="status"></small>
+    </div>
+    <ul id="soon-books" class="books"></ul>
   </section>
 
   <section id="dates">
@@ -159,6 +175,9 @@
         <h2 class="gap">On Goodreads</h2>
         <label class="check"><input type="checkbox" id="auto"> Check the books I see at my libraries. When off, a button does it</label>
         <label class="check"><input type="checkbox" id="corner"> Show the library button in the corner of the page</label>
+        <h2 class="gap">On bookstore pages</h2>
+        <div id="stores"></div>
+        <small>Chrome asks for each store. Only the book on the page you open is looked up.</small>
       </div>
     </div>
   </details>

@@ -19,11 +19,14 @@ async function start(name, { granted } = {}) {
   await c.route(/^https:/, (r) => {
     const u = new URL(r.request().url());
     if (u.host === 'locate.libbyapp.com') return r.fulfill({ json: { branches: decodeURIComponent(u.pathname).endsWith('/Hoboken') ? [{ city: 'Hoboken', regionCode: 'NJ', systems: [{ fulfillmentId: 'bergencountynj', name: 'BCCLS' }] }] : [] } });
+    if (u.host === 'thunder.api.overdrive.com' && x.asked) { x.asked.push(u.searchParams.get('query')); return r.fulfill({ json: { items: x.catalog.filter((i) => i.title.toLowerCase().split(' ').some((w) => u.searchParams.get('query').toLowerCase().includes(w)) || i.firstCreatorName === u.searchParams.get('query')) } }); }
     if (u.host === 'thunder.api.overdrive.com') return r.fulfill({ json: u.pathname.endsWith('/media') ? { items: /moon/i.test(u.searchParams.get('query')) ? [item('3', 'Moon Soup', 'Lee Park')] : [] } : { preferredKey: 'bccls', name: 'BCCLS' } });
     if (u.host === 'libbyapp.com') {
       const set = { 'patron:card': x.libby.cards, 'patron:loan': x.libby.loans, 'patron:hold': x.libby.holds, title: x.libby.titles, library: [{ websiteId: '1', name: 'BCCLS' }] };
       return r.fulfill({ contentType: 'text/html', body: `<body><h1>Libby</h1><script>for (const [k, all] of Object.entries(${JSON.stringify(set)})) localStorage['dewey:' + k + ':all'] = JSON.stringify({ all }); localStorage['dewey:sentry.identity'] = '"secret"'</script>` });
     }
+    if (u.host === 'www.goodreads.com' && u.pathname.startsWith('/review/list')) return r.fulfill({ contentType: 'text/html', body: `<div id="shelvesSection"><a href="/x?shelf=to-read">x</a></div><table>${(x.shelf || []).map(([i, t, a, d]) => `<tr class="bookalike"><td class="title"><div class="value"><a title="${t}" href="/book/show/${i}-x">t</a></div></td><td class="author"><div class="value"><a>${a}</a></div></td><td class="field date_pub"><div class="value">${d}</div></td></tr>`).join('')}</table>` });
+    if (x.stores?.[u.host]) { x.storeHits = (x.storeHits || 0) + 1; return r.fulfill({ contentType: 'text/html', body: x.stores[u.host](u.pathname) }); }
     if (u.host === 'www.goodreads.com') return r.fulfill({ contentType: 'text/html', body: '<body>' });
     errs.push(`host ${u.host}`); return r.abort();
   });
@@ -105,9 +108,43 @@ async function libby() {
   await x.c.close();
 }
 
+async function comingAndStores() {
+  const x = await start('soon', { granted: true });
+  const item = (id, title, name, o) => ({ id, title, firstCreatorName: name, type: { id: 'ebook' }, ownedCopies: 2, holdsCount: 9, isOwned: true, isAvailable: false, estimatedWaitDays: 60, ...o });
+  const pre = { isPreReleaseTitle: true, estimatedReleaseDate: '2030-05-04T04:00:00Z' };
+  x.asked = []; x.catalog = [item('70', 'Quiet Rivers', 'Dan Sato', pre)];
+  x.shelf = [['501', 'Night Garden (Garden, #2)', 'Ada Finch', 'Mar 01, 2030'], ['502', 'Old Oak', 'Ada Finch', 'Mar 01, 2020'], ['503', 'Older Oak', 'Ada Finch', '2019']];
+  await x.sw.evaluate((v) => chrome.storage.local.set(v), { setup: 'done', active: 'me', soonAuthors: [], libraries: [{ system: 'overdrive', key: 'bccls', name: 'BCCLS', place: '' }],
+    profiles: [{ id: 'me', name: 'Me', source: 'goodreads', user: '123', shelf: 'to-read', formats: ['ebook'] }], 'books:me': { at: 1, books: [{ id: '1', title: 'A', author: 'Lee Park', cover: '' }, { id: '2', title: 'B', author: 'Lee Park', cover: '' }] } });
+  const p = await x.open('app.html?soon=1'); await p.waitForSelector('#everything:visible');
+  await p.fill('#author', 'Dan'); await p.click('#author-form button'); ok('soon: a full name is needed', /first and last/.test(await p.textContent('#soon-status')));
+  await p.fill('#author', 'Dan Sato'); await p.click('#author-form button'); await p.click('#author-ideas button'); ok('soon: authors, and ideas from the shelf', /Dan Sato/.test(await p.textContent('#authors')) && /Lee Park/.test(await p.textContent('#authors')));
+  await p.click('#check-soon'); await shown(p, '#soon-books', /Night Garden.*March 1, 2030.*No library of yours lists it yet.*Quiet Rivers.*Dan Sato, out May 4, 2030.*hold open.*Place hold in Libby/);
+  ok('soon: shelf and author books, old ones left out', !/Old/.test(await p.textContent('#soon-books')) && !(await x.store()).soon.fresh.length);
+  x.catalog.push(item('71', 'Night Garden', 'Ada Finch', { ...pre, estimatedReleaseDate: '2030-03-01T05:00:00Z' }));
+  await p.click('#check-soon'); await p.waitForSelector('.new'); ok('soon: a new listing is marked and told', await x.sw.evaluate(async () => 'soon' in await chrome.notifications.getAll()));
+  await p.screenshot({ path: '/tmp/e2e/shots/s-soon.png', fullPage: true });
+  const pop = await x.open('popup.html', { width: 380, height: 560 }); await shown(pop, '#root', /1 coming book to put on hold/); ok('soon: popup says it', true);
+  await p.bringToFront(); await p.click('text=Mark new ones as seen'); await p.waitForTimeout(200); ok('soon: seen', !(await x.store()).soon.fresh.length);
+  // bookstores
+  x.stores = {
+    'www.barnesandnoble.com': (q) => q.startsWith('/w/') ? '<h1 class="product__title">Quiet Rivers (Board Book)</h1><div class="product__contributor">By <span><a href="/authors/dan-sato">Dan Sato</a></span></div>' : '<h1>Quiet Rivers</h1>',
+    'bookshop.org': (q) => `<h1 data-testid="pdp-title">Night Garden</h1><a href="/search" aria-label="link to Ada Finch's contributor page"><p>Ada Finch&nbsp;</p></a>`,
+    'www.amazon.com': (q) => q === '/dp/1' ? '<span id="productTitle"> Quiet Rivers </span><div id="bylineInfo"><span class="author"><a>Dan Sato</a><span class="contribution"><span>(Author)</span></span></span></div>' : '<span id="productTitle">Quiet Rivers Toaster</span><div id="bylineInfo"><a>Visit the Store</a></div>',
+  };
+  const S = '#shelf-to-library-store';
+  for (const u of ['https://www.barnesandnoble.com/w/x/1', 'https://bookshop.org/p/books/x/1', 'https://www.amazon.com/dp/1']) { const b = await x.open(u); await shown(b, S, /Library: about 60 days/); await b.click(`${S} button`); await shown(b, S, /Ebook: about 60 days.*BCCLS.*Place hold/); if (u.includes('bookshop')) await b.screenshot({ path: '/tmp/e2e/shots/s-store.png' }); }
+  ok('stores: the answer shows on all three', true);
+  const n = x.asked.length;
+  for (const u of ['https://www.barnesandnoble.com/', 'https://www.amazon.com/dp/2']) { const b = await x.open(u); await b.waitForTimeout(900); if (await b.locator(S).count()) ok(`stores: quiet on ${u}`, false); }
+  ok('stores: other pages ask nothing', x.asked.length === n);
+  await p.bringToFront(); await p.click('#settings summary'); ok('stores: switches show what is on', await p.locator('#stores input:checked').count() === 3);
+  await x.c.close();
+}
+
 (async () => {
   fs.mkdirSync('/tmp/e2e/shots', { recursive: true });
-  const done = await Promise.allSettled([newReader(), updated(), libby()]);
+  const done = await Promise.allSettled([newReader(), updated(), libby(), comingAndStores()]);
   for (const d of done) if (d.status === 'rejected') { console.log('FAIL', String(d.reason).slice(0, 700)); process.exitCode = 1; }
   ok('no errors or other hosts', !errs.length); if (errs.length) console.log(errs);
   process.exit();

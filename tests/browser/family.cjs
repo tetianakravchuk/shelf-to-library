@@ -58,7 +58,7 @@ let named=0;
  await p.reload(); ok('results kept after reload',await p.locator('#books > li').count()>0);
  await p.setViewportSize({width:400,height:900}); await p.screenshot({path:'/tmp/e2e/shots/f-narrow.png',fullPage:true});
  // guest
- const g=await c.newPage(); await g.goto(`chrome-extension://${id}/app.html?user=555&shelf=to-read`); ok('guest tab',/This Goodreads profile/.test(await g.textContent('#people'))); ok('guest not saved',!(await store()).profiles.some(x=>x.guest));
+ const g=await c.newPage(); await g.goto(`chrome-extension://${id}/app.html?user=555&shelf=to-read`); await g.waitForSelector('#people button',{timeout:5000}); ok('guest tab',/This Goodreads profile/.test(await g.textContent('#people'))); ok('guest not saved',!(await store()).profiles.some(x=>x.guest));
  // remove
  await p.bringToFront(); await p.setViewportSize({width:1000,height:900}); await p.click('#people button:has-text("Mia")'); await p.click('#edit-person'); ok('list text back',/Wonder by R\.J\. Palacio/.test(await p.inputValue('#list'))); await p.click('#remove-person'); await p.click('#remove-person'); await p.waitForTimeout(300); const s2=await store(); ok('removed, holds kept',s2.profiles.length===1&&s2.holds.length===3&&s2.holds.every(h=>h.profile==='me'));
  // goodreads page

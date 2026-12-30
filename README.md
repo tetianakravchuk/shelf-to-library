@@ -19,12 +19,14 @@ A new copy opens a welcome page: type your town or ZIP code, choose your library
 - **People:** each person has a Goodreads shelf or a pasted list, and their own formats. **Everyone** shows all books together.
 - **Pasted lists** can be as schools write them: "Title by Author", "Title (Author)", "Last, First", bullets, headings, small spelling mistakes. A corrected title says "found as …" so you can check it.
 - **Check books** looks up ebooks and audiobooks, and print at Boston Public Library and other BiblioCommons libraries. Narrow the list by format or library.
-- **Print at CW MARS:** a Goodreads book page checks it by itself for the book you open, up to 8 times an hour. For your list, choose your branch under "Libraries, branch and alerts", then press **Check print**.
+- **Print at CW MARS:** a Goodreads book page checks it by itself for the book you open, as long as the catalog allows. For your list, choose your branch under "Libraries, branch and alerts", then press **Check print**.
 - **What can we get today?** picks up to five available books by age, format and audiobook length.
 - **Show series** lists a series in order. **Next in series** compares your Goodreads "read" shelf with the library.
 - **Dates from Libby:** press **Read my dates from Libby** and allow libbyapp.com. When you open Libby, signed in, a note there offers its due dates and ready holds. You tick the ones to keep and say whose book each is. Later visits update renewals and drop returned loans. **Stop reading Libby** takes the access back.
 - **Holds and due dates:** open each date in Google Calendar or download them all. Deadlines in the download carry a reminder the day before. Dates for print books are typed in.
 - **Alerts** look once a day, while Chrome is open, for waitlisted books that became available, except CW MARS print.
+- **Coming soon** lists the books on your shelf that are not out yet, and new ones by the authors you add. Once a day, while Chrome is open, it asks your libraries (Libby, and Boston's print catalog) whether they list them, and alerts you when a hold becomes possible. **Look now** asks at once. You place the hold yourself, in Libby or the catalog.
+- **Bookstore pages:** turn on Amazon, Barnes & Noble or Bookshop.org in the settings. A button on a book's page there then says what your libraries have.
 - **The toolbar icon** opens a small window: **This week** (what to borrow, pick up or take back, and for whom), the books on the Goodreads page you are on, your libraries, and a box for any other book. Its number shows how many books on the page are available.
 - **On Goodreads:** book pages show the answer under the title. Other books get a badge as you scroll to them: shelves, lists, search, awards, genres, authors, series, the home page and "Readers also enjoyed". The button in the corner opens the whole list. Both can be switched off under "On Goodreads" in the settings.
 - **On any other website:** highlight a title, right-click, and choose **Check at my library**. "Title by Author" gives the best match.
@@ -36,8 +38,10 @@ A new copy opens a welcome page: type your town or ZIP code, choose your library
 - An event that is already on your calendar does not change by itself. When Libby moves a date, the extension says so and you add it again.
 - Libby gives no date for a waiting hold, only an estimate. Magazines are left out.
 - The Libby page is undocumented. If it changes, the note there says the dates could not be read.
-- CW MARS refuses visitors who read many catalog pages. Print is checked ten books at a time, 21 seconds apart, and stops for at least an hour if refused. Alerts and the badges on lists do not cover CW MARS print.
+- CW MARS refuses visitors who read many catalog pages. Print is checked slowly and stops for at least an hour if refused, which can happen after one or two books. Alerts and the badges on lists do not cover CW MARS print.
 - Print at Old Colony Library Network is not covered.
+- Coming soon does not watch CW MARS print, because that catalog refuses frequent questions. It links to it instead. A shelf book with only a year as its date is not seen as upcoming.
+- Bookstore pages are read by their layout, which can change. The Amazon part was tested only with a made-up page.
 - A line with only an ISBN is not recognised.
 - "On the shelf" is what the catalog says for the title at your branch. A copy in another format there could count too, so open the catalog before a special trip.
 - Age, audiobook length and series come from Libby, so print-only books have none of them.

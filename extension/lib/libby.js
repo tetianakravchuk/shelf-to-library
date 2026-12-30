@@ -50,18 +50,26 @@ export function readShelf({ loans = [], holds = [], titles = [], libraries = [] 
     if (!hold.titleId || magazine(hold)) continue;
     const until = timeOf(hold.expireTime);
     if (hold.isAvailable) { items.push(item(hold, 'pickup', until ? isoDate(new Date(until)) : today)); continue; }
-    const paused = timeOf(hold.suspendTime);
-    const isPaused = paused > now;
-    const wait = Number.isFinite(hold.waitDays) ? addDays(today, Math.max(1, hold.waitDays)) : null;
-    const resumes = isPaused ? isoDate(new Date(paused)) : '';
-    // Without either there is no date to show, and an invented one would only mislead.
-    if (wait || resumes) items.push(item(hold, 'estimate', wait > resumes ? wait : resumes, isPaused ? { paused: true } : {}));
+    const known = { ...(Number.isFinite(hold.position) ? { position: hold.position } : {}), ...(Number.isFinite(hold.waitDays) ? { waitDays: hold.waitDays } : {}) };
+    // A suspended hold moves up the line but is never delivered. `suspendTime` is the day Libby drops it, a year after the pause began.
+    const lapses = timeOf(hold.suspendTime);
+    if (lapses > now) items.push(item(hold, 'paused', isoDate(new Date(lapses)), known));
+    // Without a wait there is no date to show, and an invented one would only mislead.
+    else if (Number.isFinite(hold.waitDays)) items.push(item(hold, 'estimate', addDays(today, Math.max(1, hold.waitDays))));
   }
   // The same title on hold and on loan with one card: the loan is what counts.
   const byId = new Map();
   for (const found of items) if (!byId.has(found.id)) byId.set(found.id, found);
   return { items: [...byId.values()].sort((a, b) => a.date.localeCompare(b.date)), unread };
 }
+
+/** The reader's own reminder to restart a paused hold. */
+export const resumeId = (item) => `resume-${item.id}`;
+export const resumeReminder = (item, date) => ({ id: resumeId(item), kind: 'resume', date, title: item.title, author: item.author, format: item.format, library: item.library, url: `${LIBBY_SHELF}/holds`, ends: item.date });
+
+/** Paused holds that Libby will drop within `days`, the soonest first. */
+export const endingPauses = (items, today, days = 14) =>
+  items.filter((i) => i.kind === 'paused' && i.date >= today && i.date <= addDays(today, days)).sort((a, b) => a.date.localeCompare(b.date));
 
 /** A date saved from Libby, or one added by hand for the same Libby book. */
 const isSame = (hold, item) => (hold.libbyId || hold.id) === item.id || (!hold.libby && (hold.url || '').endsWith(`/page-1/${item.titleId}`));
@@ -74,12 +82,13 @@ export function mergeShelf(items, holds, unread = 0) {
   let changed = 0;
   const used = new Set();
   const kept = holds.flatMap((hold) => {
+    if (hold.kind === 'resume') return items.some((i) => i.kind === 'paused' && resumeId(i) === hold.id) ? [hold] : [];
     const item = items.find((i) => !used.has(i.id) && isSame(hold, i));
     if (!item) return hold.libby && !unread ? [] : [hold];
     used.add(item.id);
+    if (item.kind === 'paused') return hold.libby ? [] : [hold]; // paused holds have a list of their own
     const { id: _, card: __, ...news } = item;
-    const { paused: ___, ...rest } = hold;
-    const next = { ...rest, ...news, ...(hold.id === item.id ? {} : { libbyId: item.id }) };
+    const next = { ...hold, ...news, ...(hold.id === item.id ? {} : { libbyId: item.id }) };
     if (hold.kind !== item.kind || (hold.date !== item.date && item.kind !== 'estimate')) {
       changed++;
       if (hold.kind === item.kind) next.was = hold.was || hold.date;
@@ -94,7 +103,7 @@ export const skipKey = (item) => `${item.libbyId || item.id}:${item.kind}`;
 
 /** Dates that are neither saved nor turned down. A hold that was turned down is offered again once it is ready. */
 export const newItems = (items, holds, skipped) =>
-  items.filter((item) => !skipped.includes(skipKey(item)) && !holds.some((hold) => isSame(hold, item)));
+  items.filter((item) => item.kind !== 'paused' && !skipped.includes(skipKey(item)) && !holds.some((hold) => isSame(hold, item)));
 
 /** Whose book it is, when the lists or an earlier choice for the same card tell. Empty when they do not. */
 export function guessPerson(item, profiles, books, cardPeople) {

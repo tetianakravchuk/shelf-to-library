@@ -26,7 +26,13 @@ A new copy opens a welcome page: type your town or ZIP code, choose your library
 - **Holds and due dates:** open each date in Google Calendar or download them all. Deadlines in the download carry a reminder the day before. Dates for print books are typed in.
 - **Alerts** look once a day, while Chrome is open, for waitlisted books that became available, except CW MARS print.
 - **Toddler books** opens one CW MARS catalog page per topic (Trucks, Animals, Bedtime, or your own words) with the picture and board books on the shelf at your branch now, or at Grafton until you save a branch. These are links; the extension does not read those pages.
-- **Coming soon** lists the books on your shelf that are not out yet, and new ones by the authors you add. Once a day, while Chrome is open, it asks your libraries (Libby, and Boston's print catalog) whether they list them, and alerts you when a hold becomes possible. **Look now** asks at once. You place the hold yourself, in Libby or the catalog.
+- **Coming soon** lists the books on your shelf that are not out yet, and new ones by the authors you add. Once a day, while Chrome is open, it asks your libraries (Libby, and Boston's print catalog) whether they list them, and alerts you when a hold becomes possible. **Look now** asks at once. You place the hold yourself, in Libby or the catalog. It also:
+  - marks the **shortest line** where several libraries take holds on the same format (holds divided by copies);
+  - watches for **later books in series you have started**, from your "read" and "currently reading" shelves. Authors take turns, 15 a day, so a long list may take some days to go round. "Stop watching this series" leaves one out;
+  - puts **release days** on your calendar, with a note on where your hold stands. Libby holds are known once you turn on reading Libby; mark print holds with "I placed a hold";
+  - groups books by month, and sends one **preview of next month** from the 20th on.
+- **Paused in Libby** lists your suspended holds by the day Libby drops them (a year after the pause began), with your place in line. Set a reminder to restart one; two weeks before the end you are warned anyway. The extension never pauses or restarts a hold.
+- **Search hoopla** opens hoopla with the book filled in. The extension does not know what hoopla has.
 - **Bookstore pages:** turn on Amazon, Barnes & Noble or Bookshop.org in the settings. A button on a book's page there then says what your libraries have.
 - **The toolbar icon** opens a small window: **This week** (what to borrow, pick up or take back, and for whom), the books on the Goodreads page you are on, your libraries, and a box for any other book. Its number shows how many books on the page are available.
 - **On Goodreads:** book pages show the answer under the title. Other books get a badge as you scroll to them: shelves, lists, search, awards, genres, authors, series, the home page and "Readers also enjoyed". The button in the corner opens the whole list. Both can be switched off under "On Goodreads" in the settings.
@@ -42,6 +48,7 @@ A new copy opens a welcome page: type your town or ZIP code, choose your library
 - CW MARS refuses visitors who read many catalog pages. Print is checked slowly and stops for at least an hour if refused, which can happen after one or two books. Alerts and the badges on lists do not cover CW MARS print.
 - Print at Old Colony Library Network is not covered.
 - Coming soon does not watch CW MARS print, because that catalog refuses frequent questions. It links to it instead. A shelf book with only a year as its date is not seen as upcoming.
+- A new edition of an older book, such as a new audiobook, can show up under Coming soon as a later book of your series. Series are recognised where Libby or the Goodreads title names them.
 - Bookstore pages are read by their layout, which can change. The Amazon part was tested only with a made-up page.
 - A line with only an ISBN is not recognised.
 - "On the shelf" is what the catalog says for the title at your branch. A copy in another format there could count too, so open the catalog before a special trip.

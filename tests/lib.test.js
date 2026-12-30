@@ -213,7 +213,7 @@ const SHELF = {
   holds: [
     { titleId: '3', cardId: '900', websiteId: '75', isAvailable: true, expireTime: at(2), waitDays: 0 },
     { titleId: '4', cardId: '900', websiteId: '75', isAvailable: false, suspendTime: 0, waitDays: 14 },
-    { titleId: '5', cardId: '900', websiteId: '75', isAvailable: false, suspendTime: at(40), waitDays: 2 },
+    { titleId: '5', cardId: '900', websiteId: '75', isAvailable: false, suspendTime: at(40), waitDays: 2, position: 1 },
     { titleId: '6', cardId: '900', websiteId: '75', isAvailable: false },
   ],
   titles: [['1', 'The Paper Lantern', 'Ada Finch'], ['3', 'Moon Soup', 'Lee Park'], ['4', 'Quiet Rivers', 'Dan Sato'], ['5', 'Tall Grass', 'Ada Finch'], ['9', 'Some Magazine', '', 'magazine']]
@@ -225,9 +225,9 @@ test('Libby loans and holds become dates, and a missing date is counted', async 
   const { readShelf } = await import('../extension/lib/libby.js');
   const { items, unread } = readShelf(SHELF, NOW);
   assert.equal(unread, 1);
-  assert.deepEqual(items.map((i) => [i.title, i.kind, i.date, Boolean(i.paused)]), [
-    ['Moon Soup', 'pickup', '2027-01-01', false], ['The Paper Lantern', 'due', '2027-01-02', false],
-    ['Quiet Rivers', 'estimate', '2027-01-13', false], ['Tall Grass', 'estimate', '2027-02-08', true],
+  assert.deepEqual(items.map((i) => [i.title, i.kind, i.date, i.position]), [
+    ['Moon Soup', 'pickup', '2027-01-01', undefined], ['The Paper Lantern', 'due', '2027-01-02', undefined],
+    ['Quiet Rivers', 'estimate', '2027-01-13', undefined], ['Tall Grass', 'paused', '2027-02-08', 1],
   ]);
   assert.equal(items[1].library, 'CW MARS');
   assert.ok(!JSON.stringify(items).includes('"900"'), 'card numbers are not kept');
@@ -237,7 +237,7 @@ test('Libby loans and holds become dates, and a missing date is counted', async 
 test('another visit to Libby updates saved dates', async () => {
   const { readShelf, mergeShelf, newItems, skipKey } = await import('../extension/lib/libby.js');
   const { items } = readShelf(SHELF, NOW);
-  const saved = items.map((i) => ({ ...i, libby: true, profile: 'kid' }));
+  const saved = items.filter((i) => i.kind !== 'paused').map((i) => ({ ...i, libby: true, profile: 'kid' }));
   const typed = { id: 'typed-1', title: '12 picture books', kind: 'due', date: '2027-01-05', url: '' };
   assert.deepEqual(mergeShelf(items, [...saved, typed]).changed, 0);
   // Renewed, borrowed, cancelled
@@ -245,19 +245,19 @@ test('another visit to Libby updates saved dates', async () => {
     loans: [{ ...SHELF.loans[0], expireTime: at(20) }, { titleId: '3', cardId: '900', websiteId: '75', expireTime: at(21) }],
     holds: SHELF.holds.filter((h) => h.titleId !== '3' && h.titleId !== '5') }, NOW);
   const { holds, changed, removed } = mergeShelf(later.items, [...saved, typed]);
-  assert.deepEqual([changed, removed], [2, 1]);
+  assert.deepEqual([changed, removed], [2, 0]);
   const lantern = holds.find((h) => h.title === 'The Paper Lantern');
   assert.deepEqual([lantern.date, lantern.was, lantern.profile], ['2027-01-19', '2027-01-02', 'kid']);
   const soup = holds.find((h) => h.title === 'Moon Soup');
   assert.deepEqual([soup.kind, soup.was, soup.id], ['due', undefined, items[0].id]);
   assert.ok(holds.includes(typed));
-  assert.equal(mergeShelf([], saved, 1).holds.length, 4, 'nothing is dropped while some loans are unreadable');
+  assert.equal(mergeShelf([], saved, 1).holds.length, 3, 'nothing is dropped while some loans are unreadable');
   // A date added by hand for the same Libby book is taken over, not doubled, and stays on the next visits
   const byHand = { id: '10-cwmars-ebook', title: 'Quiet Rivers', kind: 'estimate', date: '2027-01-20', url: 'https://libbyapp.com/library/bpl/everything/page-1/4', profile: 'kid' };
   const once = mergeShelf(items, [byHand]);
   assert.equal(once.holds[0].id, '10-cwmars-ebook');
   assert.equal(mergeShelf(items, once.holds).holds.length, 1);
-  assert.equal(newItems(items, once.holds, []).length, 3);
+  assert.equal(newItems(items, once.holds, []).length, 2);
   // Turned down while waiting, offered again when ready
   const waiting = items[2];
   assert.equal(newItems([waiting], [], [skipKey(waiting)]).length, 0);
@@ -349,4 +349,55 @@ test('a toddler topic opens picture and board books on one branch shelf', async 
   assert.equal(url.host, 'catalog.cwmars.org');
   assert.equal(url.searchParams.get('lookfor'), 'potty training');
   assert.deepEqual(url.searchParams.getAll('filter[]'), ['format:"Picture Book"', 'format:"Board Book"', 'available_at:"Grafton Public Library"']);
+});
+
+test('a paused hold ends a year after the pause, and its reminder goes once it runs again', async () => {
+  const { endingPauses, mergeShelf, newItems, readShelf, resumeReminder } = await import('../extension/lib/libby.js');
+  const { items } = readShelf(SHELF, NOW);
+  const grass = items.find((i) => i.title === 'Tall Grass');
+  assert.deepEqual(newItems(items, [], []).filter((i) => i.kind === 'paused'), []);
+  assert.equal(endingPauses(items, '2026-12-30').length, 0);
+  assert.equal(endingPauses(items, '2027-01-26').length, 1);
+  const reminder = resumeReminder(grass, '2027-01-25');
+  // Versions before 0.8 saved a paused hold as "may be ready" on the day it really ends.
+  const wrong = { ...grass, kind: 'estimate', paused: true };
+  assert.deepEqual(mergeShelf(items, [reminder, wrong]).holds, [reminder]);
+  assert.deepEqual(mergeShelf(items.filter((i) => i !== grass), [reminder]).holds, []);
+  assert.match(icsFile([reminder]), /SUMMARY:Restart your paused Libby hold: Tall Grass/);
+});
+
+test('coming soon: series, shortest line and next month', async () => {
+  const { findComing, monthAlert, nextIn, nextMonth, shortestLines } = await import('../extension/lib/soon.js');
+  const started = [{ name: 'Marsh Lane', order: 3, author: 'Ada Finch' }, { name: 'Tin Boats', order: 1, author: 'Lee Park' }];
+  assert.deepEqual(nextIn(started, { title: 'Reeds', author: 'Ada Finch', series: { name: 'The Marsh Lane Mysteries', order: 4 } }), { name: 'Marsh Lane', order: 4, read: 3 });
+  assert.equal(nextIn(started, { title: 'Mud', author: 'Ada Finch', series: { name: 'Marsh Lane', order: 2 } }), null, 'a new edition of a book already read');
+  assert.equal(nextIn(started, { title: 'Reeds', author: 'Dan Sato', series: { name: 'Marsh Lane', order: 4 } }), null);
+  assert.equal(nextIn(started, { title: 'Sails (Tin Boats, #2)', author: 'Lee Park' }).order, 2);
+
+  const at = (library, format, holds, copies, more) => ({ library, format, holds, copies, ...more });
+  const best = shortestLines([at('A', 'print', 105, 106), at('B', 'ebook', 50, 5), at('C', 'ebook', 9, 3), at('D', 'ebook', 1, 9, { noHolds: true }), at('E', 'ebook', 0)]);
+  assert.deepEqual(best.map((e) => e.library), ['C']);
+
+  const libraries = [{ system: 'overdrive', key: 'a', name: 'A' }];
+  const edition = (order, format = 'ebook') => ({ format, url: 'u', holds: 1, copies: 1, release: '2027-01-09', ...(order ? { series: { name: 'Marsh Lane', order }, language: 'en' } : {}) });
+  const asked = [];
+  const by = async (author) => { asked.push(author); return author === 'Ada Finch' ? [
+    { title: 'Reeds', author, edition: edition(0, 'print') }, { title: 'Reeds', author, edition: edition(4) }, { title: 'Mud', author, edition: edition(2) }, { title: 'Essays', author, edition: edition(0) }] : []; };
+  const run = (before, series = started) => findComing({ shelf: [], authors: [], started: series, libraries, before, today: '2026-12-30', look: async () => ({ editions: [edition(4)] }), by });
+  const one = await run();
+  assert.deepEqual(one.items.map((i) => [i.title, i.next.order, i.editions.map((e) => e.format).sort()]), [['Reeds', 4, ['ebook', 'print']]]);
+  assert.equal(one.news.length, 0);
+  assert.deepEqual(asked.sort(), ['Ada Finch', 'Lee Park']);
+  assert.equal((await run(one, [])).items.length, 0, 'a series no longer watched leaves the list');
+  // Many series: authors take turns, and what was found stays meanwhile.
+  const many = [...started, ...Array.from({ length: 20 }, (_, i) => ({ name: `S${i}`, order: 1, author: `Pat Writer${String.fromCharCode(97 + i)}` }))];
+  asked.length = 0;
+  const two = await run(one, many);
+  assert.equal(asked.length, 15);
+  assert.ok(!asked.includes('Ada Finch'));
+  assert.deepEqual(two.items.map((i) => i.title), ['Reeds']);
+
+  const ahead = nextMonth([...two.items, { title: 'Later', date: '2027-02-01' }], '2026-12-30');
+  assert.deepEqual([ahead.month, ahead.items.length], ['2027-01', 1]);
+  assert.deepEqual(monthAlert(ahead), { title: '1 book comes out in January 2027', message: 'Reeds. Place your holds early.' });
 });

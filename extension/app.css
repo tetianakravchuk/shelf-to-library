@@ -31,8 +31,8 @@ small { color: var(--soft); display: block; }
 #filters [aria-pressed=true], #people [aria-pressed=true] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .formats { display: flex; gap: 16px; margin-bottom: 8px; }
 .formats label { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 14px; }
-.books > li, #holds > li { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 8px; }
-#holds > li { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.books > li, #holds > li, #paused-holds > li { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 8px; }
+#holds > li, #paused-holds > li { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
 .books img, .blank { width: 48px; height: 72px; object-fit: cover; border-radius: 3px; background: var(--line); }
 .edition { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; }
 .edition button { padding: 3px 9px; font-size: 13px; }
@@ -42,7 +42,7 @@ small { color: var(--soft); display: block; }
 .pill.wait { background: var(--wait-bg); color: var(--wait); }
 .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
 .controls input { width: auto !important; }
-@media (max-width: 640px) { #holds > li { grid-template-columns: minmax(0, 1fr); } .controls { justify-content: flex-start; } }
+@media (max-width: 640px) { #holds > li, #paused-holds > li { grid-template-columns: minmax(0, 1fr); } .controls { justify-content: flex-start; } }
 
 #people { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
@@ -95,3 +95,7 @@ details .setup, details .fields { margin-top: 12px; }
 .new { display: inline-block; background: var(--accent); color: var(--on-accent); border-radius: 10px; padding: 0 8px; font-size: 12px; font-weight: 600; margin-left: 6px; }
 #toddler .card { margin-top: 10px; }
 #toddler-note { margin-top: 10px; }
+.books .month { display: flex; align-items: baseline; gap: 10px; background: none; border: 0; padding: 14px 0 2px; }
+.month h3 { margin: 0; font-size: 15px; }
+.best { margin-left: 8px; font-size: 13px; color: var(--accent); }
+.plain { border: 0; padding: 0; background: none; color: var(--accent); text-decoration: underline; font-size: inherit; }

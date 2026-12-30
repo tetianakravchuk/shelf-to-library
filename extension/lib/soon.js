@@ -1,10 +1,12 @@
 import { fetchUpcomingBy, HttpError, lookUpBook } from './libraries.js';
-import { normalize, stripSeries, surname } from './match.js';
+import { seriesFromTitle } from './lists.js';
+import { authorMatches, normalize, stripSeries, surname } from './match.js';
 import { libraryId } from './store.js';
 
 const PARALLEL = 4;
 const MAX_BOOKS = 40;
 export const MAX_AUTHORS = 25;
+const SERIES_AUTHORS = 15; // looked up per day, the longest waiting first
 
 /** One name for a book, whichever library or shelf it came from. */
 export const soonKey = ({ title, author }) => `${normalize(stripSeries(title).split(':')[0])}|${normalize(surname(author))}`;
@@ -12,12 +14,51 @@ export const listingKey = (key, edition) => `${key}|${edition.library}|${edition
 
 export const isUpcoming = (book, today) => Boolean(book.date) && book.date > today;
 
+/** "The Ruth Galloway Mysteries" and "Ruth Galloway" are one series. */
+function seriesCore(name) {
+  let core = normalize(name).replace(/^the /, '');
+  for (let shorter = core; (shorter = core.replace(/ (series|trilogy|saga|chronicles|novels?|myster(y|ies)|books?|thrillers?)$/, '')) !== core;) core = shorter;
+  return core;
+}
+
+/** Tells whether a book is a later volume of a series the reader has started. */
+export function nextIn(started, { title, author, series }) {
+  const found = series?.order ? series : seriesFromTitle(title);
+  if (!found?.order) return null;
+  const mine = started.find((s) => s.author && seriesCore(s.name) === seriesCore(found.name) && authorMatches(s.author, [author]));
+  return mine && found.order > mine.order ? { name: mine.name, order: found.order, read: mine.order } : null;
+}
+
+/** People in line for each copy, or null when the library does not say how many copies there will be. */
+export const perCopy = (e) => e.copies > 0 && e.holds != null ? e.holds / e.copies : null;
+
+/** The place with the shortest line for each format that several libraries take holds on. */
+export function shortestLines(editions) {
+  return ['print', 'ebook', 'audiobook'].flatMap((format) => {
+    const open = editions.filter((e) => e.format === format && !e.noHolds && perCopy(e) != null).sort((a, b) => perCopy(a) - perCopy(b));
+    return open.length > 1 && perCopy(open[0]) < perCopy(open[1]) ? [open[0]] : [];
+  });
+}
+
+/** What comes out next month, for the reader's monthly preview. */
+export function nextMonth(items, today) {
+  const [y, m] = today.split('-').map(Number);
+  const month = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+  return { month, items: items.filter((i) => i.date.startsWith(month)) };
+}
+export const monthName = (month) => new Date(`${month}-15T12:00:00`).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+export const monthAlert = ({ month, items }) => ({
+  title: `${items.length === 1 ? '1 book comes' : `${items.length} books come`} out in ${monthName(month)}`,
+  message: `${items.slice(0, 4).map((i) => i.title).join(', ')}${items.length > 4 ? ` and ${items.length - 4} more` : ''}. Place your holds early.`,
+});
+
 /**
  * Looks up books that are not out yet: the shelf's own, and everything the libraries list by the chosen authors.
  * `before` is the last result. A book or author met for the first time is shown but makes no alert,
  * and a library that does not answer keeps what it said last time.
+ * `started` are the series the reader is in. Their authors take turns, so that a long list does not mean many questions a day.
  */
-export async function findComing({ shelf, authors, libraries, before = {}, today, look = lookUpBook, by = fetchUpcomingBy }) {
+export async function findComing({ shelf, authors, started = [], libraries, before = {}, today, look = lookUpBook, by = fetchUpcomingBy }) {
   const seen = new Set(before.seen);
   const old = new Map((before.items || []).map((item) => [item.key, item]));
   const items = new Map();
@@ -34,32 +75,50 @@ export async function findComing({ shelf, authors, libraries, before = {}, today
   };
   const plain = ({ format, url, holds, copies, release, noHolds, onOrder }, library) => ({ format, url, holds, copies, release, noHolds, onOrder, library: library.name });
   const jobs = [];
-  for (const book of shelf.filter((b) => isUpcoming(b, today)).slice(0, MAX_BOOKS)) {
-    const key = soonKey(book);
-    if (!seen.has(`book:${book.id}`)) newSources.add(key);
-    seen.add(`book:${book.id}`);
-    add(key, book, { id: book.id });
+  const followed = new Set(authors.slice(0, MAX_AUTHORS).map(normalize));
+  const looked = {};
+  const writers = [...new Map(started.map((s) => [normalize(s.author), s.author]))].filter(([name]) => !followed.has(name));
+  for (const [name] of writers) looked[name] = before.looked?.[name] || 0;
+  const turn = writers.sort(([a], [b]) => looked[a] - looked[b]).slice(0, SERIES_AUTHORS);
+  for (const [name] of turn) looked[name] = Date.now();
+  const inTurn = new Set(turn.map(([name]) => name));
+  const onShelf = shelf.filter((b) => isUpcoming(b, today)).map((book) => ({ key: soonKey(book), book, more: { id: book.id, next: nextIn(started, book) } }));
+  // Books found through a series earlier are asked about by name until it is their author's turn again.
+  const waiting = [...old.values()].filter((i) => i.next && isUpcoming(i, today) && !onShelf.some((s) => s.key === i.key)
+    && !inTurn.has(normalize(i.author)) && nextIn(started, { ...i, series: i.next })).map((i) => ({ key: i.key, book: i, more: { next: i.next } }));
+  for (const { key, book, more } of [...onShelf, ...waiting].slice(0, MAX_BOOKS)) {
+    if (more.id) {
+      if (!seen.has(`book:${book.id}`)) newSources.add(key);
+      seen.add(`book:${book.id}`);
+    }
+    add(key, book, more);
     for (const library of libraries) {
       jobs.push({ library, run: async () => {
-        for (const e of (await look(book, library)).editions) put(items.get(key), plain(e, library));
+        for (const e of (await look(book, library)).editions) {
+          put(items.get(key), plain(e, library));
+          items.get(key).next ||= nextIn(started, { ...book, series: e.series });
+        }
       }, fail: () => old.get(key)?.editions.filter((e) => e.library === library.name).forEach((e) => put(items.get(key), e)) });
     }
   }
-  for (const author of authors.slice(0, MAX_AUTHORS)) {
-    const source = `author:${normalize(author)}`;
+  const loose = []; // print records do not name their series
+  for (const [author, all] of [...authors.slice(0, MAX_AUTHORS).map((a) => [a, true]), ...turn.map(([, a]) => [a, false])]) {
+    const source = `${all ? 'author' : 'series'}:${normalize(author)}`;
     const isNew = !seen.has(source);
     seen.add(source);
     for (const library of libraries) {
       jobs.push({ library, run: async () => {
         for (const { title, author: name, edition } of await by(author, library)) {
           const key = soonKey({ title, author: name });
+          const next = nextIn(started, { title, author: name, series: edition.series });
+          if (!all && (!next || !['en', 'eng', null, undefined].includes(edition.language))) { loose.push({ key, edition: plain(edition, library) }); continue; }
           if (isNew) newSources.add(key);
-          put(add(key, { title, author: name, date: edition.release }), plain(edition, library));
+          put(add(key, { title, author: name, date: edition.release }, next && { next }), plain(edition, library));
         }
       }, fail: () => {
         for (const item of old.values()) {
-          const kept = normalize(item.author) === normalize(author) ? item.editions.filter((e) => e.library === library.name) : [];
-          kept.forEach((e) => put(add(item.key, item), e));
+          const kept = normalize(item.author) === normalize(author) && (all || item.next) ? item.editions.filter((e) => e.library === library.name) : [];
+          kept.forEach((e) => put(add(item.key, item, item.next && { next: item.next }), e));
         }
       } });
     }
@@ -78,6 +137,7 @@ export async function findComing({ shelf, authors, libraries, before = {}, today
       }
     }
   }));
+  for (const { key, edition } of loose) if (items.has(key)) put(items.get(key), edition);
   const known = new Set(before.known);
   const list = [...items.values()].filter((item) => !item.date || item.date > today)
     .sort((a, b) => (a.date || '9').localeCompare(b.date || '9') || a.title.localeCompare(b.title));
@@ -89,7 +149,7 @@ export async function findComing({ shelf, authors, libraries, before = {}, today
   }
   const keys = new Set(list.map((item) => item.key));
   return {
-    items: list, news, failed, seen: [...seen],
+    items: list, news, failed, looked, seen: [...seen],
     known: [...known].filter((k) => keys.has(k.split('|').slice(0, 2).join('|'))),
     fresh: [...new Set([...(before.fresh || []), ...news.map((n) => n.key)])].filter((k) => keys.has(k)),
   };

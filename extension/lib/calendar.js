@@ -10,13 +10,15 @@ export function addDays(iso, days) {
 
 const compact = (iso) => iso.replaceAll('-', '');
 
-const TITLES = { estimate: 'Library hold may be ready', pickup: 'Pick up or borrow by today', due: 'Due back today' };
+const TITLES = { estimate: 'Library hold may be ready', pickup: 'Pick up or borrow by today', due: 'Due back today', resume: 'Restart your paused Libby hold', release: 'Out today' };
 
 export const eventTitle = (hold) => `${hold.libby && hold.kind === 'due' ? 'Libby loan ends today' : TITLES[hold.kind]}: ${hold.title}${hold.person ? ` (${hold.person})` : ''}`;
 
 const details = (hold) => [
   hold.author ? `${hold.title} by ${hold.author}` : hold.title,
   [hold.format, hold.library].filter(Boolean).join(' at '),
+  hold.note || '',
+  hold.ends ? `Libby drops this hold if it is still suspended on ${hold.ends}. Press Unsuspend to get the book when it is your turn.` : '',
   hold.kind !== 'estimate' ? '' : 'The date is an estimate. Check your library account for the real status.',
   hold.libby && hold.kind === 'due' ? 'Libby takes the book back by itself. Renew it there before this day to keep reading.' : '',
   hold.url,
@@ -63,7 +65,7 @@ export function icsFile(holds, now = new Date()) {
       `DESCRIPTION:${escapeText(details(hold))}`,
       'TRANSP:TRANSPARENT',
       // A real deadline gets a reminder at 9:00 the day before.
-      ...(hold.kind === 'estimate' ? [] : ['BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${escapeText(eventTitle(hold))}`, 'TRIGGER:-PT15H', 'END:VALARM']),
+      ...(['estimate', 'release'].includes(hold.kind) ? [] : ['BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${escapeText(eventTitle(hold))}`, 'TRIGGER:-PT15H', 'END:VALARM']),
       'END:VEVENT',
     );
   }
@@ -72,7 +74,7 @@ export function icsFile(holds, now = new Date()) {
 }
 
 /** What to do about a date, in a few words. Libby books go back by themselves, so nobody has to return them. */
-export const whatToDo = (hold) => hold.kind === 'due' ? (hold.libby ? 'Loan ends' : 'Take back') : hold.kind === 'pickup' ? (hold.libby ? 'Borrow in Libby by' : 'Pick up by') : 'May be ready';
+export const whatToDo = (hold) => hold.kind === 'due' ? (hold.libby ? 'Loan ends' : 'Take back') : hold.kind === 'resume' ? 'Restart hold in Libby' : hold.kind === 'pickup' ? (hold.libby ? 'Borrow in Libby by' : 'Pick up by') : 'May be ready';
 
 /** The coming seven days, and anything overdue. Past guesses and ended Libby loans need nothing, so they are left out. */
 export function thisWeek(holds, today = isoDate(new Date())) {

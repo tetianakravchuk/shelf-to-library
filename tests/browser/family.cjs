@@ -55,7 +55,7 @@ let named=0;
  // alerts
  messiah=true; await p.click('#check-alerts'); await st(/became available/); console.log(await st, await p.textContent('#status')); ok('alert news',/Dune Messiah/.test(await p.textContent('#news'))); ok('notification',await sw.evaluate(async()=>Object.keys(await chrome.notifications.getAll()).length===1)); ok('daily alarm',await sw.evaluate(async()=>(await chrome.alarms.get('daily-check'))?.periodInMinutes===1440));
  await p.click('#check-alerts'); await st(/No waitlisted/); ok('no repeat alert',true);
- await p.reload(); ok('results kept after reload',await p.locator('#books > li').count()>0);
+ await p.reload(); await p.waitForSelector('#books > li',{timeout:5000}).catch(()=>{}); ok('results kept after reload',await p.locator('#books > li').count()>0);
  await p.setViewportSize({width:400,height:900}); await p.screenshot({path:'/tmp/e2e/shots/f-narrow.png',fullPage:true});
  // guest
  const g=await c.newPage(); await g.goto(`chrome-extension://${id}/app.html?user=555&shelf=to-read`); await g.waitForSelector('#people button',{timeout:5000}); ok('guest tab',/This Goodreads profile/.test(await g.textContent('#people'))); ok('guest not saved',!(await store()).profiles.some(x=>x.guest));

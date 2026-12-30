@@ -19,13 +19,13 @@ async function start(name, { granted } = {}) {
   await c.route(/^https:/, (r) => {
     const u = new URL(r.request().url());
     if (u.host === 'locate.libbyapp.com') return r.fulfill({ json: { branches: decodeURIComponent(u.pathname).endsWith('/Hoboken') ? [{ city: 'Hoboken', regionCode: 'NJ', systems: [{ fulfillmentId: 'bergencountynj', name: 'BCCLS' }] }] : [] } });
-    if (u.host === 'thunder.api.overdrive.com' && x.asked) { x.asked.push(u.searchParams.get('query')); return r.fulfill({ json: { items: x.catalog.filter((i) => i.title.toLowerCase().split(' ').some((w) => u.searchParams.get('query').toLowerCase().includes(w)) || i.firstCreatorName === u.searchParams.get('query')) } }); }
+    if (u.host === 'thunder.api.overdrive.com' && x.asked) { x.asked.push(u.searchParams.get('query')); return r.fulfill({ json: { items: (x.catalogs?.[u.pathname.split('/')[3]] || x.catalog).filter((i) => i.title.toLowerCase().split(' ').some((w) => u.searchParams.get('query').toLowerCase().includes(w)) || i.firstCreatorName === u.searchParams.get('query')) } }); }
     if (u.host === 'thunder.api.overdrive.com') return r.fulfill({ json: u.pathname.endsWith('/media') ? { items: /moon/i.test(u.searchParams.get('query')) ? [item('3', 'Moon Soup', 'Lee Park')] : [] } : { preferredKey: 'bccls', name: 'BCCLS' } });
     if (u.host === 'libbyapp.com') {
       const set = { 'patron:card': x.libby.cards, 'patron:loan': x.libby.loans, 'patron:hold': x.libby.holds, title: x.libby.titles, library: [{ websiteId: '1', name: 'BCCLS' }] };
       return r.fulfill({ contentType: 'text/html', body: `<body><h1>Libby</h1><script>for (const [k, all] of Object.entries(${JSON.stringify(set)})) localStorage['dewey:' + k + ':all'] = JSON.stringify({ all }); localStorage['dewey:sentry.identity'] = '"secret"'</script>` });
     }
-    if (u.host === 'www.goodreads.com' && u.pathname.startsWith('/review/list')) return r.fulfill({ contentType: 'text/html', body: `<div id="shelvesSection"><a href="/x?shelf=to-read">x</a></div><table>${(x.shelf || []).map(([i, t, a, d]) => `<tr class="bookalike"><td class="title"><div class="value"><a title="${t}" href="/book/show/${i}-x">t</a></div></td><td class="author"><div class="value"><a>${a}</a></div></td><td class="field date_pub"><div class="value">${d}</div></td></tr>`).join('')}</table>` });
+    if (u.host === 'www.goodreads.com' && u.pathname.startsWith('/review/list')) return r.fulfill({ contentType: 'text/html', body: `<div id="shelvesSection"><a href="/x?shelf=to-read">x</a><a href="/x?shelf=read">x</a><a href="/x?shelf=currently-reading">x</a></div><table>${(u.searchParams.get('shelf') === 'read' ? x.read || [] : u.searchParams.get('shelf') === 'to-read' ? x.shelf || [] : []).map(([i, t, a, d]) => `<tr class="bookalike"><td class="title"><div class="value"><a title="${t}" href="/book/show/${i}-x">t</a></div></td><td class="author"><div class="value"><a>${a}</a></div></td><td class="field date_pub"><div class="value">${d}</div></td></tr>`).join('')}</table>` });
     if (x.stores?.[u.host]) { x.storeHits = (x.storeHits || 0) + 1; return r.fulfill({ contentType: 'text/html', body: x.stores[u.host](u.pathname) }); }
     if (u.host === 'www.goodreads.com') return r.fulfill({ contentType: 'text/html', body: '<body>' });
     errs.push(`host ${u.host}`); return r.abort();
@@ -148,9 +148,40 @@ async function comingAndStores() {
   await x.c.close();
 }
 
+async function betterSoon() {
+  const x = await start('better', { granted: true }); const now = Date.now();
+  const month = (n) => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth() + n, 10, 12); }; const iso = (d) => d.toISOString();
+  const item = (id, title, name, when, holds, copies, series) => ({ id, title, firstCreatorName: name, type: { id: 'ebook' }, ownedCopies: copies, holdsCount: holds, isOwned: true, isAvailable: false, isPreReleaseTitle: true, estimatedReleaseDate: iso(when), languages: [{ id: 'en' }], ...(series ? { detailedSeries: { seriesId: 1, seriesName: series[0], readingOrder: String(series[1]) } } : {}) });
+  x.asked = []; x.catalog = [];
+  x.catalogs = { one: [item('70', 'Quiet Rivers', 'Dan Sato', month(1), 90, 3), item('80', 'Reeds', 'Ada Finch', month(3), 4, 2, ['Marsh Lane Mystery', 4]), item('81', 'Mud', 'Ada Finch', month(3), 4, 2, ['Marsh Lane Mystery', 1])], two: [item('70', 'Quiet Rivers', 'Dan Sato', month(1), 10, 5)] };
+  x.read = [['601', 'Mist (Marsh Lane, #3)', 'Ada Finch', '2019']]; x.shelf = [];
+  await x.sw.evaluate((v) => chrome.storage.local.set(v), { setup: 'done', active: 'me', soonAuthors: ['Dan Sato'], libraries: [{ system: 'overdrive', key: 'one', name: 'First', place: '' }, { system: 'overdrive', key: 'two', name: 'Second', place: '' }],
+    profiles: [{ id: 'me', name: 'Me', source: 'goodreads', user: '123', shelf: 'to-read', formats: ['ebook'] }], 'books:me': { at: 1, books: [{ id: '1', title: 'Old Oak: A Tale', author: 'Lee Park', cover: '' }] } });
+  const p = await x.open('app.html?soon=1'); await p.waitForSelector('#everything:visible');
+  await p.click('#check-soon'); await shown(p, '#soon-books', /Next month: .*Quiet Rivers.*Second.*Shortest line.*about 2 holds per copy.*First.*about 30 holds per copy.*Reeds.*Marsh Lane, book 4. You have read book 3/);
+  ok('better: next month, shortest line, next in series', !/Mud/.test(await p.textContent('#soon-books')));
+  const day = await p.locator('#soon-books a[href*="calendar.google"]').first().getAttribute('href'); ok('better: release day says where the hold stands', /Out\+today%3A\+Quiet\+Rivers.*No\+hold\+yet.*Second/.test(day));
+  await p.locator('#soon-books button', { hasText: 'I placed a hold' }).first().click(); await shown(p, '#soon-books', /Quiet Rivers.*Hold placed/);
+  const [d] = await Promise.all([p.waitForEvent('download'), p.click('#soon-ics')]); const ics = fs.readFileSync(await d.path(), 'utf8').replace(/\r\n /g, ''); ok('better: release dates file', (ics.match(/BEGIN:VEVENT/g) || []).length === 2 && /You marked your hold as placed/.test(ics) && !ics.includes('VALARM'));
+  await p.screenshot({ path: '/tmp/e2e/shots/b-soon.png', fullPage: true });
+  await p.click('text=Stop watching this series'); await shown(p, '#soon-ignored', /Marsh Lane/); ok('better: a series can be left out', !/Reeds/.test(await p.textContent('#soon-books')));
+  await p.click('#filters button:last-child'); const h = await p.locator('#books a[href*="hoopladigital"]').first().getAttribute('href'); ok('better: hoopla link', h === 'https://www.hoopladigital.com/search?q=Old+Oak+Park');
+  // paused holds
+  x.libby.cards = [{ cardId: '900' }]; x.libby.titles = [['5', 'Tall Grass'], ['6', 'Paper Boats']].map(([titleId, title]) => ({ titleId, title, format: 'ebook', creators: { Author: [{ name: 'Ada Finch' }] } }));
+  x.libby.holds = [['5', 9, 1], ['6', 200, 2]].map(([titleId, days, estimatedPosition]) => ({ titleId, cardId: '900', websiteId: '1', isAvailable: false, suspendTime: now + days * DAY, holding: { estimatedWaitDays: 3, estimatedPosition } }));
+  const l = await x.open('https://libbyapp.com/shelf'); await l.waitForTimeout(1500); await p.bringToFront(); await shown(p, '#pauses', /1 hold ends within two weeks[^]*Tall Grass.*ends.*1st in line, about 3 days once restarted.*Paper Boats.*2nd in line/); ok('better: paused holds by end date', true);
+  await p.locator('#paused-holds button', { hasText: 'Remind me' }).first().click(); await shown(p, '#holds', /Tall Grass.*reminder to restart/); ok('better: reminder is saved', (await x.store()).holds.length === 1);
+  await p.screenshot({ path: '/tmp/e2e/shots/b-pauses.png', fullPage: true });
+  await x.sw.evaluate(() => chrome.alarms.create('daily-check', { when: Date.now() + 100 })); await x.sw.evaluate(async () => { for (let i = 0; i < 40 && !('pauses' in await chrome.notifications.getAll()); i++) await new Promise((y) => setTimeout(y, 250)); });
+  const told = await x.store(); ok('better: told once about the ending hold', told.pauseTold?.length >= 1 && await x.sw.evaluate(async () => 'pauses' in await chrome.notifications.getAll()));
+  if (new Date().getDate() >= 20) { await x.sw.evaluate(async () => { for (let i = 0; i < 40 && !('month' in await chrome.notifications.getAll()); i++) await new Promise((y) => setTimeout(y, 250)); }); ok('better: monthly preview', Boolean((await x.store()).soonMonth)); }
+  x.libby.holds = [x.libby.holds[1]]; await l.bringToFront(); await l.reload(); await l.waitForTimeout(800); ok('better: a restarted hold needs no reminder', !(await x.store()).holds.length);
+  await x.c.close();
+}
+
 (async () => {
   fs.mkdirSync('/tmp/e2e/shots', { recursive: true });
-  const done = await Promise.allSettled([newReader(), updated(), libby(), comingAndStores()]);
+  const done = await Promise.allSettled([newReader(), updated(), libby(), comingAndStores(), betterSoon()]);
   for (const d of done) if (d.status === 'rejected') { console.log('FAIL', String(d.reason).slice(0, 700)); process.exitCode = 1; }
   ok('no errors or other hosts', !errs.length); if (errs.length) console.log(errs);
   process.exit();

@@ -131,7 +131,7 @@
   </section>
 
   <section id="soon">
-    <div class="heading"><h2>Coming soon</h2><button id="check-soon">Look now</button></div>
+    <div class="heading"><h2>Coming soon</h2><div class="actions"><button id="soon-ics" hidden>Release dates for my calendar (.ics)</button><button id="check-soon">Look now</button></div></div>
     <div class="card">
       <form id="author-form">
         <label for="author">Authors you never want to miss</label>
@@ -139,6 +139,7 @@
       </form>
       <div id="authors" class="tags"></div>
       <div id="author-ideas" class="tags"></div>
+      <div id="soon-ignored" class="tags"></div>
       <small id="soon-status" role="status"></small>
     </div>
     <ul id="soon-books" class="books"></ul>
@@ -148,6 +149,11 @@
     <div class="heading"><h2>Holds and due dates</h2><button id="ics">Download all for any calendar (.ics)</button></div>
     <div id="libby" class="card"></div>
     <ul id="holds"></ul>
+    <div id="pauses" hidden>
+      <div class="heading"><h2>Paused in Libby</h2></div>
+      <p id="pauses-note"></p>
+      <ul id="paused-holds"></ul>
+    </div>
     <details>
       <summary>Add a due date or pickup deadline</summary>
       <form id="loan-form" class="fields">

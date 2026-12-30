@@ -1,12 +1,12 @@
 import { lookUpBook, findLibraries, hasPrintCatalog, HttpError, printSearchUrl, settleLibrary } from './lib/libraries.js';
 import { libraryId, loadState, lookupKey, printKey } from './lib/store.js';
-import { parseList } from './lib/lists.js';
+import { furthestRead, parseList } from './lib/lists.js';
 import { combine, isFresh, PRINT_FRESH_MS } from './lib/answers.js';
 import { atCatalogPace, CatalogRefused, checkPrint } from './lib/print.js';
-import { LIBBY_ACCESS, mergeShelf, newItems, readShelf, skipKey } from './lib/libby.js';
+import { endingPauses, LIBBY_ACCESS, mergeShelf, newItems, readShelf, skipKey } from './lib/libby.js';
 import { isStore, STORES } from './lib/sites.js';
-import { fetchNewest, findOwnId, parseGoodreadsUser } from './lib/goodreads.js';
-import { findComing, isUpcoming, soonAlert } from './lib/soon.js';
+import { fetchNewest, fetchShelf, findOwnId, parseGoodreadsUser } from './lib/goodreads.js';
+import { findComing, isUpcoming, monthAlert, nextMonth, soonAlert } from './lib/soon.js';
 import { isoDate } from './lib/calendar.js';
 import { normalize } from './lib/match.js';
 import { alertText, findNewlyAvailable } from './lib/alerts.js';
@@ -108,9 +108,28 @@ function checkSoon() {
   return soonRunning;
 }
 
+const SERIES_EVERY = 7 * 24 * 3600e3;
+const parseHiddenShelf = (html) => askHidden({ type: 'parse-shelf', html });
+
+/** The series someone here has started, from the "read" and "currently reading" shelves, read again once a week. */
+async function startedSeries(profiles) {
+  const { soonSeries } = await chrome.storage.local.get('soonSeries');
+  if (Date.now() - soonSeries?.at < SERIES_EVERY) return soonSeries.list;
+  try {
+    const books = [];
+    for (const p of profiles.filter((x) => x.source === 'goodreads')) {
+      const user = parseGoodreadsUser(p.user) || await findOwnId();
+      for (const shelf of ['read', 'currently-reading']) books.push(...await fetchShelf(user, shelf, parseHiddenShelf));
+    }
+    const list = furthestRead(books).map(({ name, order, book }) => ({ name, order, author: book.author }));
+    await chrome.storage.local.set({ soonSeries: { at: Date.now(), list } });
+    return list;
+  } catch { return soonSeries?.list || []; /* signed out of Goodreads: tried again on the next check */ }
+}
+
 async function runSoon() {
   const state = await loadState();
-  const { soon: before = {}, soonAuthors = [] } = await chrome.storage.local.get(['soon', 'soonAuthors']);
+  const { soon: before = {}, soonAuthors = [], soonIgnored = [], soonHeld = [] } = await chrome.storage.local.get(['soon', 'soonAuthors', 'soonIgnored', 'soonHeld']);
   if (!state.libraries.length) return { news: 0, failed: 0 };
   const today = isoDate(new Date());
   let shelf = before.shelf || [];
@@ -120,21 +139,53 @@ async function runSoon() {
     for (const p of state.profiles.filter((x) => x.source === 'goodreads')) {
       const user = parseGoodreadsUser(p.user) || await findOwnId();
       for (const name of p.shelf.split(',').map((x) => x.trim()).filter(Boolean)) {
-        for (const book of await fetchNewest(user, name, (html) => askHidden({ type: 'parse-shelf', html }))) if (isUpcoming(book, today)) found.set(book.id, book);
+        for (const book of await fetchNewest(user, name, parseHiddenShelf)) if (isUpcoming(book, today)) found.set(book.id, book);
       }
     }
     shelf = [...found.values()];
   } catch { shelfFailed = true; /* signed out of Goodreads: go on with the books known from last time */ }
-  const { news, failed, ...result } = await findComing({ shelf, authors: soonAuthors, libraries: state.libraries, before, today });
+  const started = (await startedSeries(state.profiles)).filter((s) => !soonIgnored.includes(s.name));
+  const { news: all, failed, ...result } = await findComing({ shelf, authors: soonAuthors, started, libraries: state.libraries, before, today });
+  // A book that already has its hold needs no more news.
+  const news = all.filter((n) => !soonHeld.includes(n.key));
+  result.fresh = result.fresh.filter((key) => !soonHeld.includes(key));
   await chrome.storage.local.set({ soon: { at: Date.now(), shelf, shelfFailed, ...result } });
   if (news.length && state.alerts) await chrome.notifications.create('soon', { type: 'basic', iconUrl: 'icons/128.png', ...soonAlert(news) });
   return { news: news.length, failed, shelfFailed };
 }
 
-chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === DAILY) dailyCheck().catch(() => {}).then(checkSoon).catch(() => {});
+const PREVIEW_DAY = 20;
+/** Once a month, from the 20th on: what comes out next month. */
+async function monthlyPreview() {
+  const { alerts } = await loadState();
+  const { soon, soonMonth } = await chrome.storage.local.get(['soon', 'soonMonth']);
+  const now = new Date();
+  const preview = nextMonth(soon?.items || [], isoDate(now));
+  if (!alerts || now.getDate() < PREVIEW_DAY || soonMonth === preview.month || !preview.items.length) return;
+  await chrome.storage.local.set({ soonMonth: preview.month });
+  await chrome.notifications.create('month', { type: 'basic', iconUrl: 'icons/128.png', ...monthAlert(preview) });
+}
+
+/** Reminders the reader chose for paused holds, and a warning two weeks before Libby drops one. Each is told once. */
+async function pauseReminders() {
+  const { holds } = await loadState();
+  const { libby, pauseTold = [] } = await chrome.storage.local.get(['libby', 'pauseTold']);
+  const today = isoDate(new Date());
+  const due = [...holds.filter((h) => h.kind === 'resume' && h.date <= today).map((h) => ({ mark: `${h.id}:${h.date}`, title: h.title })),
+    ...endingPauses(libby?.items || [], today).map((i) => ({ mark: `${i.id}:${i.date}`, title: i.title }))].filter((d) => !pauseTold.includes(d.mark));
+  if (!due.length) return;
+  await chrome.storage.local.set({ pauseTold: [...pauseTold, ...due.map((d) => d.mark)].slice(-200) });
+  const titles = [...new Set(due.map((d) => d.title))];
+  await chrome.notifications.create('pauses', { type: 'basic', iconUrl: 'icons/128.png', title: titles.length === 1 ? 'Restart a paused Libby hold?' : `Restart ${titles.length} paused Libby holds?`,
+    message: `${titles.slice(0, 3).join(', ')}${titles.length > 3 ? ` and ${titles.length - 3} more` : ''}. Libby drops a hold after a year of pause.` });
+}
+
+chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name !== DAILY) return;
+  for (const job of [dailyCheck, pauseReminders, checkSoon, monthlyPreview]) await job().catch(() => { /* one that fails must not stop the others */ });
 });
-chrome.notifications.onClicked.addListener((id) => { chrome.notifications.clear(id); openApp(id === 'soon' ? '?soon=1' : '?news=1'); });
+const NOTE_PAGES = { soon: '?soon=1', month: '?soon=1', pauses: '?pauses=1' };
+chrome.notifications.onClicked.addListener((id) => { chrome.notifications.clear(id); openApp(NOTE_PAGES[id] || '?news=1'); });
 
 /** The one book of a bookstore page. */
 async function checkStoreBook({ title, author }) {

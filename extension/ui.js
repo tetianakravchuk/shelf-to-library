@@ -2,6 +2,8 @@
 globalThis.stlUi = (() => {
   const el = (tag, props = {}, ...children) => { const n = Object.assign(document.createElement(tag), props); n.append(...children.flat().filter((c) => c != null)); return n; };
   const link = (href, textContent) => el('a', { href, target: '_blank', rel: 'noreferrer', textContent });
+  /** Only a link: hoopla does not let others read what it has. */
+  const hoopla = ({ title, author }) => link(`https://www.hoopladigital.com/search?${new URLSearchParams({ q: `${title.replace(/\s*\([^()]*\)\s*$/, '').split(':')[0]} ${(author || '').trim().split(/\s+/).at(-1)}`.trim() })}`, 'Search hoopla');
   const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   /** Days while they are worth counting, then weeks. Our own guesses are never more exact than weeks. */
   const waitText = ({ waitDays, waitIsGuess }) => waitIsGuess || waitDays > 60 ? `about ${count(Math.max(1, Math.round(waitDays / 7)), 'week')}` : `about ${count(Math.max(1, waitDays), 'day')}`;
@@ -68,6 +70,7 @@ globalThis.stlUi = (() => {
       if (onShelf) list.unshift(catalog); else list.push(catalog);
     }
     if (answer.kind === 'missing') list.push(el('p', {}, el('span', { className: 'no', textContent: 'Not found at your libraries' })));
+    if (answer.title) list.push(el('p', {}, hoopla(answer)));
     return list;
   }
 
@@ -153,5 +156,5 @@ globalThis.stlUi = (() => {
     }
   }
 
-  return { el, link, count, waitText, stock, send, STYLE, chooser, lines, Checker };
+  return { el, link, hoopla, count, waitText, stock, send, STYLE, chooser, lines, Checker };
 })();

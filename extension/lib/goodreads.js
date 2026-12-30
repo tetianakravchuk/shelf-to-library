@@ -61,10 +61,10 @@ export async function findOwnId() {
 }
 
 /** Reads every page of a shelf, 100 books at a time. */
-export async function fetchShelf(user, shelf) {
+export async function fetchShelf(user, shelf, parse = parseShelf) {
   const books = new Map();
   for (let page = 1; page <= MAX_PAGES; page++) {
-    const found = parseShelf(await (await open(shelfUrl(user, shelf, page))).text());
+    const found = await parse(await (await open(shelfUrl(user, shelf, page))).text());
     if (!found) throw new Error('Goodreads did not show this shelf. The profile may be private.');
     // For an unknown shelf, Goodreads quietly lists every book instead.
     if (!found.shelves.includes(shelf)) throw new Error(`There is no shelf called “${shelf}”. This person has: ${found.shelves.filter((s) => s !== '#ALL#').join(', ')}.`);

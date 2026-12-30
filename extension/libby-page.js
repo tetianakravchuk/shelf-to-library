@@ -22,7 +22,7 @@
       holds: (holds || []).map(({ titleId, cardId, websiteId, expireTime, suspendTime, isAvailable, holding }) => ({
         titleId, cardId, websiteId, expireTime, suspendTime,
         // `holding.isAvailable` is about the library's copies. Only the hold's own mark, there when true, means it is ready.
-        isAvailable: Boolean(isAvailable), waitDays: holding?.estimatedWaitDays,
+        isAvailable: Boolean(isAvailable), waitDays: holding?.estimatedWaitDays, position: holding?.estimatedPosition,
       })),
       titles: (list('title') || []).filter((t) => wanted.has(String(t.titleId)))
         .map(({ titleId, title, format, creators }) => ({ titleId, title, format, author: Object.values(creators || {})[0]?.[0]?.name })),

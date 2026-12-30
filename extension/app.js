@@ -3,11 +3,11 @@ import { findLibraries, checkBook, lookUpBook, fetchSeries, libbySearchUrl, sett
 import { normalize, stripSeries } from './lib/match.js';
 import { combine, isFresh, PRINT_FRESH_MS, sortRows } from './lib/answers.js';
 import { addDays, dayName, googleCalendarUrl, icsFile, isoDate, whatToDo } from './lib/calendar.js';
-import { FAMILY, guessPerson, LIBBY_ACCESS, LIBBY_SHELF, newItems, skipKey } from './lib/libby.js';
+import { endingPauses, FAMILY, guessPerson, LIBBY_ACCESS, LIBBY_SHELF, newItems, resumeId, resumeReminder, skipKey } from './lib/libby.js';
 import { furthestRead, listText, parseList } from './lib/lists.js';
 import { atCatalogPace, BATCH, branchExists, CatalogRefused, checkPrint, PACE_MS } from './lib/print.js';
 import { STORES } from './lib/sites.js';
-import { favoriteAuthors, MAX_AUTHORS } from './lib/soon.js';
+import { favoriteAuthors, MAX_AUTHORS, monthName, nextMonth, perCopy, shortestLines } from './lib/soon.js';
 import { BRANCHES } from './lib/branches.js';
 import { BOOKS, FORMATS, LOOKUP, PRINT, dropOldAnswers, libraryId, loadState, lookupKey, newId, printKey } from './lib/store.js';
 
@@ -365,6 +365,7 @@ function bookRow(row) {
     editions.map((e) => editionLine(book, e, people[0])), print,
     note ? el('small', { textContent: note }) : null,
     kind === 'missing' ? state.libraries.filter((l) => l.system === 'overdrive').map((l) => el('div', {}, link(libbySearchUrl(l.key, book), `Search ${l.name} in Libby yourself`))) : null,
+    el('div', {}, el('small', {}, stlUi.hoopla(book))),
     inSeries ? seriesBox(book, inSeries) : null));
 }
 
@@ -557,6 +558,7 @@ function showHolds() {
     const kind = el('select', { ariaLabel: `What the date means for ${hold.title}`, onchange: () => update({ kind: kind.value }) },
       [['estimate', 'May be ready'], ['pickup', 'Pick up or borrow by'], ['due', 'Due back']].map(([value, textContent]) => el('option', { value, textContent })));
     kind.value = hold.kind;
+    kind.hidden = hold.kind === 'resume';
     const date = el('input', {
       type: 'date', value: hold.date, ariaLabel: `Date for ${hold.title}`,
       onchange: () => date.value ? update({ date: date.value }) : showHolds(),
@@ -566,7 +568,7 @@ function showHolds() {
     return el('li', {},
       el('div', {}, hold.url ? link(hold.url, hold.title) : el('span', { textContent: hold.title }),
         everyone() ? el('span', { className: 'who', textContent: person(hold.profile)?.name || 'Family' }) : null,
-        el('small', { className: late === 'overdue' ? 'error' : '', textContent: [hold.format, hold.library, hold.paused && 'paused in Libby', late, moved].filter(Boolean).join(', ') })),
+        el('small', { className: late === 'overdue' ? 'error' : '', textContent: [hold.format, hold.library, hold.kind === 'resume' && `reminder to restart this hold${hold.ends ? `, which ends ${longDate(hold.ends)}` : ''}`, late, moved].filter(Boolean).join(', ') })),
       el('div', { className: 'controls' }, kind, date,
         googleLink(hold),
         el('button', {
@@ -632,9 +634,41 @@ async function turnOffLibby() {
   status('Libby is no longer read. Your saved dates stay.');
 }
 
+const ordinal = (n) => `${n}${{ one: 'st', two: 'nd', few: 'rd', other: 'th' }[new Intl.PluralRules('en', { type: 'ordinal' }).select(n)]}`;
+
+/** Holds that wait in Libby until the reader restarts them, with the day Libby gives them up. */
+function showPauses() {
+  const today = isoDate(new Date());
+  const paused = (libby.on && libby.found?.items || []).filter((i) => i.kind === 'paused' && i.date >= today).sort((a, b) => a.date.localeCompare(b.date));
+  $('pauses').hidden = !paused.length;
+  if (!paused.length) return;
+  const ending = endingPauses(paused, today).length;
+  $('pauses-note').textContent = `A paused hold keeps moving up the line, but the book only comes after you press Unsuspend in Libby. Libby drops the hold after a year of pause.${ending ? ` ${plural(ending, 'hold ends', 'holds end')} within two weeks.` : ''}`;
+  $('paused-holds').replaceChildren(...paused.map((item) => {
+    const saved = state.holds.find((h) => h.id === resumeId(item));
+    const early = addDays(item.date, -14);
+    const date = el('input', { type: 'date', min: today, max: item.date, value: saved?.date || (early > today ? early : today), ariaLabel: `When to restart ${item.title}` });
+    const remind = () => {
+      if (!date.value) return;
+      const profile = saved?.profile || guessPerson(item, realPeople(), state.books, libby.cards) || realPeople()[0].id;
+      setHolds([...state.holds.filter((h) => h.id !== resumeId(item)), { ...resumeReminder(item, date.value), profile }]);
+      showPauses();
+    };
+    if (saved) date.onchange = remind;
+    const line = [item.position && `${ordinal(item.position)} in line`, item.waitDays != null && `about ${plural(Math.max(1, item.waitDays), 'day')} once restarted`].filter(Boolean).join(', ');
+    return el('li', {},
+      el('div', {}, link(`${LIBBY_SHELF}/holds`, item.title),
+        el('small', { className: item.date <= addDays(today, 14) ? 'error' : '', textContent: `ends ${longDate(item.date)}` }),
+        el('small', { textContent: [line, item.format, item.library].filter(Boolean).join(', ') })),
+      el('div', { className: 'controls' }, date, saved ? googleLink(saved) : el('button', { textContent: 'Remind me', ariaLabel: `Remind me to restart ${item.title}`, onclick: remind }),
+        saved ? el('button', { textContent: 'No reminder', onclick: () => { setHolds(state.holds.filter((h) => h.id !== saved.id)); showPauses(); } }) : null));
+  }));
+}
+
 const realPeople = () => state.profiles.filter((p) => !p.guest);
 
 function showLibby() {
+  showPauses();
   const card = $('libby');
   if (!libby.on) {
     return card.replaceChildren(
@@ -665,7 +699,7 @@ function showLibby() {
       el('option', { value: '', textContent: 'Whose book?' }), people.map((p) => el('option', { value: p.id, textContent: p.name })), el('option', { value: FAMILY, textContent: 'Whole family' }));
     who.value = guessPerson(item, people, state.books, libby.cards);
     const line = el('li', {}, el('label', {}, box, el('span', {}, item.title,
-      el('small', { textContent: `${whatToDo(item)} ${dayName(item.date).replace(/^T(?=o)/, 't')}${item.paused ? ' (paused in Libby)' : ''}, ${item.library}` }))), people.length > 1 ? who : null);
+      el('small', { textContent: `${whatToDo(item)} ${dayName(item.date).replace(/^T(?=o)/, 't')}, ${item.library}` }))), people.length > 1 ? who : null);
     return { item, box, who, line };
   });
   const saveButton = el('button', { className: 'primary', onclick: () => keep(rows) });
@@ -718,15 +752,16 @@ $('topic-form').onsubmit = (event) => {
 
 // Coming soon
 
-const soon = { data: null, authors: [], busy: false, message: '' };
+const soon = { data: null, authors: [], held: [], ignored: [], busy: false, message: '' };
 
 async function loadSoon() {
-  const { soon: data = null, soonAuthors = [] } = await chrome.storage.local.get(['soon', 'soonAuthors']);
-  Object.assign(soon, { data, authors: soonAuthors });
+  const { soon: data = null, soonAuthors = [], soonHeld = [], soonIgnored = [] } = await chrome.storage.local.get(['soon', 'soonAuthors', 'soonHeld', 'soonIgnored']);
+  Object.assign(soon, { data, authors: soonAuthors, held: soonHeld, ignored: soonIgnored });
 }
 
 const longDate = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
-const holdsText = (e) => [e.copies && plural(e.copies, 'copy', 'copies'), e.holds != null && plural(e.holds, 'hold')].filter(Boolean).join(', ');
+const lineText = (e) => perCopy(e) == null ? '' : perCopy(e) < 1 ? 'less than 1 hold per copy' : `about ${plural(Math.round(perCopy(e)), 'hold')} per copy`;
+const holdsText = (e) => [e.copies && plural(e.copies, 'copy', 'copies'), e.holds != null && plural(e.holds, 'hold'), lineText(e)].filter(Boolean).join(', ');
 
 async function lookForSoon() {
   soon.busy = true;
@@ -763,21 +798,56 @@ $('author-form').onsubmit = (event) => {
 /** A hold that Libby showed on the last visit. */
 const onHold = (e) => libby.found?.items.some((i) => e.url.endsWith(`/page-1/${i.titleId}`));
 
+/** Holds seen in Libby, or marked by hand: print catalogs do not tell. */
+const heldAt = (item) => item.editions.find(onHold);
+const isHeld = (item) => soon.held.includes(item.key) || Boolean(heldAt(item));
+function markHeld(item, held) {
+  soon.held = held ? [...soon.held, item.key] : soon.held.filter((k) => k !== item.key);
+  if (held && soon.data.fresh) soon.data.fresh = soon.data.fresh.filter((k) => k !== item.key);
+  save({ soonHeld: soon.held, soon: soon.data });
+  showSoon();
+}
+
+/** The day a book comes out, as a calendar event that also says where its hold stands. */
+function releaseDay(item) {
+  const place = heldAt(item);
+  const best = shortestLines(item.editions)[0] || item.editions.find((e) => !e.noHolds);
+  const note = place ? `Your hold is placed at ${place.library} (${place.format}).` : soon.held.includes(item.key) ? 'You marked your hold as placed.'
+    : best ? `No hold yet. You can place one at ${best.library} (${best.format}).` : 'No library of yours takes holds on it yet.';
+  return { id: `release-${item.key.replace(/[^a-z0-9]+/gi, '-')}`, kind: 'release', title: item.title, author: item.author, date: item.date, note, url: (place || best)?.url || (item.id ? `https://www.goodreads.com/book/show/${item.id}` : '') };
+}
+const releaseDays = () => (soon.data?.items || []).filter((i) => i.date).map(releaseDay);
+$('soon-ics').onclick = () => download(releaseDays());
+
+function ignoreSeries(name, ignored) {
+  soon.ignored = ignored ? [...soon.ignored, name] : soon.ignored.filter((n) => n !== name);
+  if (ignored) soon.data.items = soon.data.items.filter((i) => i.next?.name !== name || i.id);
+  save({ soonIgnored: soon.ignored, soon: soon.data });
+  showSoon();
+}
+
 function soonRow(item) {
   const isNew = soon.data.fresh?.includes(item.key);
   const catalog = printLibrary() && printSearchUrl(item, printLibrary(), '');
   const order = { print: 0, ebook: 1, audiobook: 2 };
-  const editions = [...item.editions].sort((a, b) => order[a.format] - order[b.format]);
+  const editions = [...item.editions].sort((a, b) => order[a.format] - order[b.format] || (perCopy(a) ?? 1e9) - (perCopy(b) ?? 1e9));
+  const best = shortestLines(editions);
+  const marked = soon.held.includes(item.key);
   return el('li', {}, el('div', { className: 'blank' }), el('div', {},
     item.id ? link(`https://www.goodreads.com/book/show/${item.id}`, item.title) : el('strong', { textContent: item.title }),
     isNew ? el('span', { className: 'new', textContent: 'New' }) : null,
+    isHeld(item) ? el('span', { className: 'who', textContent: 'Hold placed' }) : null,
     el('small', { textContent: `${item.author}${item.date ? `, out ${longDate(item.date)}` : ''}` }),
+    item.next ? el('small', {}, `${item.next.name}, book ${item.next.order}. You have read book ${item.next.read}. `,
+      el('button', { className: 'plain', textContent: 'Stop watching this series', onclick: () => ignoreSeries(item.next.name, true) })) : null,
     editions.map((e) => el('div', { className: 'edition' },
       el('span', { className: `pill ${e.noHolds ? '' : 'yes'}`, textContent: `${e.format}: ${onHold(e) ? 'you have a hold' : e.noHolds ? 'ordered, no holds yet' : 'hold open'}` }),
-      el('span', {}, e.library, holdsText(e) ? el('small', { textContent: holdsText(e) }) : null),
+      el('span', {}, e.library, best.includes(e) ? el('b', { className: 'best', textContent: 'Shortest line' }) : null, holdsText(e) ? el('small', { textContent: holdsText(e) }) : null),
       onHold(e) ? null : link(e.url, e.noHolds ? 'Open library catalog' : e.format === 'print' ? 'Place hold in the library catalog' : 'Place hold in Libby'))),
     editions.length ? null : el('small', { textContent: 'No library of yours lists it yet. You get an alert when one does.' }),
-    catalog ? el('div', { className: 'edition' }, el('span', {}, `Print at ${printLibrary().name}: not watched`), link(catalog, 'Look in its catalog')) : null));
+    catalog ? el('div', { className: 'edition' }, el('span', {}, `Print at ${printLibrary().name}: not watched`), link(catalog, 'Look in its catalog')) : null,
+    el('div', { className: 'edition' }, item.date ? link(googleCalendarUrl(releaseDay(item)), 'Add release day to Google Calendar') : null,
+      heldAt(item) ? null : el('button', { textContent: marked ? 'Hold not placed after all' : 'I placed a hold', onclick: () => markHeld(item, !marked) }))));
 }
 
 function showSoon() {
@@ -790,8 +860,19 @@ function showSoon() {
   $('soon-status').textContent = soon.busy ? 'Looking at your shelf and libraries. This takes about half a minute…'
     : [soon.message, added && 'Press “Look now” to include the authors you just added.',
       data ? `Last looked ${new Date(data.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}. This repeats once a day while Chrome is open.` : 'Press “Look now” for the first check. After that it repeats once a day while Chrome is open.'].filter(Boolean).join(' ');
-  const items = [...(data?.items || [])].sort((a, b) => Boolean(data.fresh?.includes(b.key)) - Boolean(data.fresh?.includes(a.key)));
-  $('soon-books').replaceChildren(...items.map(soonRow));
+  $('soon-ignored').replaceChildren(...(soon.ignored.length ? [el('small', { textContent: 'Series not watched:' }), ...soon.ignored.map((name) => el('button', { textContent: `${name} ×`, ariaLabel: `Watch ${name} again`, onclick: () => ignoreSeries(name, false) }))] : []));
+  $('soon-ics').hidden = !releaseDays().length;
+  const items = data?.items || [];
+  const isNew = (i) => data.fresh?.includes(i.key);
+  const months = new Map(items.some(isNew) ? [['New', []]] : []);
+  for (const item of items) {
+    const month = isNew(item) ? 'New' : item.date.slice(0, 7);
+    months.set(month, [...(months.get(month) || []), item]);
+  }
+  const ahead = nextMonth(items, isoDate(new Date())).month;
+  $('soon-books').replaceChildren(...[...months].flatMap(([month, list]) => [
+    el('li', { className: 'month' }, el('h3', { textContent: month === 'New' ? 'New since you last looked' : !month ? 'No date yet' : `${month === ahead ? 'Next month: ' : ''}${monthName(month)}` }), el('small', { textContent: plural(list.length, 'book') })),
+    ...list.map(soonRow)]));
   if (data && !items.length) $('soon-books').append(el('p', { textContent: 'Nothing on your shelf or by these authors is announced yet.' }));
   if (data?.fresh?.length) $('soon-books').prepend(el('p', {}, el('button', { textContent: 'Mark new ones as seen', onclick: () => { data.fresh = []; save({ soon: data }); showSoon(); } })));
 }
@@ -1038,6 +1119,7 @@ showNews();
 showStores();
 if (params.has('settings')) $('settings').scrollIntoView();
 if (params.has('soon')) $('soon').scrollIntoView();
+if (params.has('pauses')) $('pauses').scrollIntoView();
 if (params.has('dates')) $('dates').scrollIntoView();
 if (params.get('find')) quickCheck(params.get('find'));
 

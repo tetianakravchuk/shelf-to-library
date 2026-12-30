@@ -1,0 +1,157 @@
+// What the Goodreads pages and the popup share: asking for answers, and drawing them.
+globalThis.stlUi = (() => {
+  const el = (tag, props = {}, ...children) => { const n = Object.assign(document.createElement(tag), props); n.append(...children.flat().filter((c) => c != null)); return n; };
+  const link = (href, textContent) => el('a', { href, target: '_blank', rel: 'noreferrer', textContent });
+  const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  /** Days while they are worth counting, then weeks. Our own guesses are never more exact than weeks. */
+  const waitText = ({ waitDays, waitIsGuess }) => waitIsGuess || waitDays > 60 ? `about ${count(Math.max(1, Math.round(waitDays / 7)), 'week')}` : `about ${count(Math.max(1, waitDays), 'day')}`;
+  /** "1 of 16 copies free, 1 hold" */
+  const stock = ({ free, copies, holds }) => [copies && (free == null ? count(copies, 'copy', 'copies') : `${free} of ${count(copies, 'copy', 'copies')} free`), holds ? count(holds, 'hold') : ''].filter(Boolean).join(', ');
+  const send = (message) => chrome.runtime.sendMessage(message);
+  const FORMAT = { print: 'Print', ebook: 'Ebook', audiobook: 'Audiobook' };
+
+  const STYLE = `
+    :host { all: initial; display: block; font: 14px/1.45 system-ui, sans-serif; color: #1d2521; text-align: left; }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    button, input { font: inherit; border-radius: 6px; border: 1px solid #aebbb3; padding: 5px 10px; background: #fff; color: #1d2521; }
+    button { cursor: pointer; border-color: #1f6b4a; color: #1f6b4a; } button:disabled { opacity: .6; cursor: default; }
+    button.main { background: #1f6b4a; color: #fff; }
+    :focus-visible { outline: 2px solid #1f6b4a; outline-offset: 2px; }
+    a { color: #1f6b4a; } p { margin: 0 0 6px; } p small { display: block; } small { color: #5b6760; } ul { list-style: none; margin: 0; padding: 0; }
+    form { display: flex; gap: 6px; margin: 0 0 8px; } input:not([type=checkbox]) { flex: 1; min-width: 0; }
+    label { cursor: pointer; }
+    .find li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 0; } .find small { display: block; }
+    .find ul { max-height: 220px; overflow: auto; }
+    .books li { border-top: 1px solid #dce1dd; padding: 8px 0; } .books b { font-weight: 600; } .books small { display: block; }
+    .yes, .wait, .no { display: inline-block; border-radius: 5px; padding: 0 6px; font-weight: 600; font-size: 12px; }
+    .yes { background: #dcf1e5; color: #14512f; } .wait { background: #fbeccb; color: #674700; } .no { background: #e9ecea; color: #4d5852; }`;
+
+  /** A library search that works right where it stands. */
+  function chooser(onAdded) {
+    const input = el('input', { placeholder: 'Library name, such as Boston Public Library', ariaLabel: 'Library name or link' });
+    const results = el('ul', { role: 'status' });
+    const say = (textContent) => results.replaceChildren(el('li', { textContent }));
+    const form = el('form', { onsubmit: async (event) => {
+      event.preventDefault();
+      if (!input.value.trim()) return;
+      say('Searching…');
+      try {
+        const found = await send({ type: 'find-libraries', text: input.value });
+        if (!found) return say('The library search did not answer, or that link is not a library this extension can read.');
+        if (!found.length) return say('No library found. Try the town, or paste a link from Libby or your library’s catalog.');
+        results.replaceChildren(...found.map((library) => el('li', {}, el('span', {}, library.name, el('small', { textContent: library.place })),
+          el('button', { textContent: 'Choose', ariaLabel: `Choose ${library.name}`, onclick: async () => {
+            const problem = await send({ type: 'add-library', library });
+            if (problem) say(problem); else { results.replaceChildren(); input.value = ''; onAdded?.(); }
+          } }))));
+      } catch { say('Reload this page and try again.'); }
+    } }, input, el('button', { className: 'main', textContent: 'Find' }));
+    // Goodreads listens for keys on the whole page.
+    for (const type of ['keydown', 'keypress', 'keyup']) form.addEventListener(type, (event) => event.stopPropagation());
+    return el('div', { className: 'find' }, form, results);
+  }
+
+  /** One line per format and library, in the order they can be had. */
+  function lines(answer, printNote = '') {
+    const line = (look, label, place, action, note) => el('p', {}, el('span', { className: look, textContent: label }), ` ${place} `, action, note ? el('small', { textContent: note }) : null);
+    const list = answer.editions.map((e) => line(e.available ? 'yes' : 'wait', `${FORMAT[e.format]}: ${e.available ? 'available' : waitText(e)}`, e.library,
+      link(e.url, e.format === 'print' ? 'Open catalog' : e.available ? 'Borrow' : 'Place hold'), [e.as && `Found as “${e.as}”`, stock(e), !e.available && e.waitIsGuess && 'rough guess'].filter(Boolean).join(', ')));
+    if (answer.printUrl) {
+      const { print, onShelf, branch, printLibrary } = answer;
+      const everywhere = print?.found ? [print.copies && `${count(print.copies, 'copy', 'copies')} in ${printLibrary}`, print.holds && count(print.holds, 'hold')].filter(Boolean).join(', ') : '';
+      const [look, label, note] = !print ? ['no', 'Print', printNote]
+        : onShelf ? ['yes', 'Print: on a shelf', everywhere]
+          : print.found ? ['wait', 'Print: checked out', everywhere]
+            : ['no', branch ? 'Print: not on the shelf' : 'Print: not found', branch ? 'Other branches may have it' : ''];
+      const catalog = line(look, label, branch || printLibrary, link(answer.printUrl, 'Open catalog'), note);
+      if (onShelf) list.unshift(catalog); else list.push(catalog);
+    }
+    if (answer.kind === 'missing') list.push(el('p', {}, el('span', { className: 'no', textContent: 'Not found at your libraries' })));
+    return list;
+  }
+
+  const ORDER = ['available', 'waitlist', 'unchecked', 'missing'];
+
+  /** Remembers the answers for the books of one page and asks for the missing ones, a few at a time. */
+  class Checker {
+    constructor(onChange) { Object.assign(this, { onChange, books: new Map(), known: new Map(), libraries: null, auto: false, corner: false, busy: 0, message: '', refused: false }); }
+
+    take(reply) {
+      if (!reply) throw new Error('no answer');
+      this.libraries = reply.libraries;
+      this.auto = reply.auto;
+      this.corner = reply.corner;
+      reply.books.forEach((b) => this.known.set(b.id, b));
+      return reply;
+    }
+
+    /** Adds books and shows what is saved about them, without asking a library. */
+    async add(books) {
+      const fresh = books.filter((b) => !this.books.has(b.id));
+      if (!fresh.length && this.libraries) return;
+      fresh.forEach((b) => this.books.set(b.id, b));
+      for (let i = 0; i < Math.max(1, fresh.length); i += 200) this.take(await send({ type: 'check-books', books: fresh.slice(i, i + 200) }));
+      this.onChange();
+    }
+
+    async reload() {
+      const books = [...this.books.values()];
+      this.books.clear();
+      this.known.clear();
+      this.libraries = null;
+      this.refused = false;
+      await this.add(books);
+    }
+
+    /** Reads one book's saved answer again. */
+    async refresh(book) { this.take(await send({ type: 'check-books', books: [book] })); }
+
+    todo() { return [...this.books.values()].filter((b) => !this.known.get(b.id)?.fresh); }
+    unchecked() { return [...this.books.keys()].filter((id) => (this.known.get(id)?.kind || 'unchecked') === 'unchecked').length; }
+    count(kind) { return [...this.books.keys()].filter((id) => this.known.get(id)?.kind === kind).length; }
+
+    async check(books, again = false) {
+      if (!books.length || !this.libraries) return;
+      this.refused = false;
+      this.message = '';
+      let left = this.busy = books.length;
+      let failed = 0;
+      this.onChange();
+      try {
+        // Four at a time, each shown as soon as it is known: one slow library should not hold up the others.
+        const queue = [...books];
+        await Promise.all([1, 2, 3, 4].map(async () => {
+          while (queue.length && !this.refused) {
+            const reply = this.take(await send({ type: 'check-books', books: [queue.shift()], ask: true, again }));
+            failed += reply.failed;
+            this.refused ||= reply.refused;
+            this.busy = left -= 1;
+            this.onChange();
+          }
+        }));
+        if (this.refused) this.message = 'The library asked for a pause. Try the rest in a few minutes.';
+        else if (failed) this.message = 'Some books could not be checked. Try again in a minute.';
+      } catch {
+        this.message = 'Reload this page and try again.';
+      }
+      this.busy = 0;
+      this.onChange();
+    }
+
+    /** The list for the popup and the corner panel. */
+    draw() {
+      const todo = this.todo();
+      const books = [...this.books.values()].map((book) => ({ book, answer: this.known.get(book.id) }))
+        .sort((a, b) => ORDER.indexOf(a.answer?.kind || 'unchecked') - ORDER.indexOf(b.answer?.kind || 'unchecked'));
+      return [
+        el('p', { role: 'status', textContent: this.busy > 0 ? `Checking, ${this.busy} to go…` : this.message || `${this.count('available')} of ${books.length} available now${this.unchecked() ? `, ${this.unchecked()} not checked yet` : ''}` }),
+        !(this.busy > 0) && todo.length ? el('p', {}, el('button', { className: 'main', textContent: `Check ${todo.length} book${todo.length === 1 ? '' : 's'}`, onclick: () => this.check(todo) })) : null,
+        el('ul', { className: 'books' }, books.map(({ book, answer }) => el('li', {}, el('b', { textContent: book.title }), el('small', { textContent: book.author }),
+          answer && answer.kind !== 'unchecked' ? lines(answer) : el('small', { textContent: 'Not checked yet' })))),
+      ].filter(Boolean);
+    }
+  }
+
+  return { el, link, waitText, stock, send, STYLE, chooser, lines, Checker };
+})();

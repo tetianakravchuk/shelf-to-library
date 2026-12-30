@@ -1,0 +1,50 @@
+{
+  "manifest_version": 3,
+  "name": "Shelf to Library",
+  "version": "0.5.3",
+  "description": "See which books on your family's lists your library has, and put holds and due dates on your calendar.",
+  "minimum_chrome_version": "111",
+  "action": {
+    "default_title": "Check my library",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.goodreads.com/*"
+      ],
+      "js": [
+        "page-books.js",
+        "ui.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "permissions": [
+    "storage",
+    "activeTab",
+    "alarms",
+    "notifications",
+    "contextMenus",
+    "scripting",
+    "offscreen"
+  ],
+  "host_permissions": [
+    "https://www.goodreads.com/*",
+    "https://thunder.api.overdrive.com/*",
+    "https://locate.libbyapp.com/*",
+    "https://gateway.bibliocommons.com/*",
+    "https://catalog.cwmars.org/*"
+  ],
+  "icons": {
+    "16": "icons/16.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAlI/z1w6fO4jxgLIrvJBZ+WvCoWpjQatJ+hLQIVrHy4lln57R6xT3d1bLMhwH7ytTXMOda+y7Vw80D0RF6Kql1TEkXQw9Z7dGlseEsnnQjX8DuYFSZDrj4m61wgWKSQn76ucClNKVZsu9DUBdjdrECJOmrFIwzNehuDtvzZaDDrgb/0UpgShcHXQOht6pRhoG4JaZAZo70Ez7mFoL4UZAGx8QmJkuJ4hVBdXe1ZoNM3oEU7o9ixrVbuD7DnxhzqKx9IDXzzUal+ykNRMWsIYR1HqxR+fEfWd5IgmQYWXn0Vx5Bcf/f+MoiqS6Ha5GsydHnjCCVFaUS9tg2QoMVMH7KwIDAQAB"
+}

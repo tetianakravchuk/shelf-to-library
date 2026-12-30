@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>Shelf to Library</title>
+  <link rel="icon" href="icons/48.png">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<main>
+  <h1>Shelf to Library</h1>
+
+  <section id="news" class="card" hidden></section>
+
+  <form id="quick-form">
+    <label for="quick">Check any book</label>
+    <div class="inline"><input id="quick" autocomplete="off" maxlength="200" placeholder="Wonder by R.J. Palacio"><button>Check</button></div>
+  </form>
+  <ul id="quick-result" class="books"></ul>
+
+  <nav id="people" aria-label="People"></nav>
+
+  <section id="person" class="card" hidden>
+    <form id="person-form">
+      <div class="fields">
+        <div><label for="name">Name</label><input id="name" autocomplete="off" required maxlength="30"></div>
+        <div><label for="source">Books from</label>
+          <select id="source"><option value="goodreads">Goodreads shelf</option><option value="list">Pasted list</option></select></div>
+      </div>
+      <div class="fields" data-source="goodreads">
+        <div><label for="user">Goodreads profile link (leave empty for your own shelf)</label>
+          <input id="user" autocomplete="off" placeholder="https://www.goodreads.com/user/show/…"></div>
+        <div><label for="shelf">Shelf names, separated by commas</label>
+          <input id="shelf" list="shelves" autocomplete="off" value="to-read">
+          <datalist id="shelves"><option value="to-read"><option value="currently-reading"><option value="read"></datalist></div>
+      </div>
+      <div data-source="list">
+        <label for="list">One book per line, such as “Wonder by R.J. Palacio”. Paste a school reading list here.</label>
+        <textarea id="list" rows="7"></textarea>
+      </div>
+      <fieldset class="formats"><legend>Formats</legend>
+        <label><input type="checkbox" value="print"> Print</label>
+        <label><input type="checkbox" value="ebook"> Ebook</label>
+        <label><input type="checkbox" value="audiobook"> Audiobook</label>
+      </fieldset>
+      <div class="actions"><button class="primary">Save and check</button><button type="button" id="cancel-person">Cancel</button><button type="button" id="remove-person">Remove this person</button></div>
+    </form>
+  </section>
+
+  <div class="actions" id="main-actions">
+    <button class="primary" id="check">Check books</button>
+    <button id="edit-person">Edit person</button>
+    <button id="open-picker" aria-expanded="false">What can we get today?</button>
+    <button id="next-series">Next in series</button>
+  </div>
+  <p id="status" role="status"></p>
+
+  <section id="picker" class="card" hidden>
+    <h2>What can we get today?</h2>
+    <div class="fields">
+      <div><label for="pick-age">For</label><select id="pick-age"><option value="">Any age</option><option value="kids">Kids</option><option value="teens">Teens</option><option value="adults">Adults</option></select></div>
+      <div><label for="pick-library">At</label><select id="pick-library"></select></div>
+      <div><label for="pick-format">Format</label><select id="pick-format"><option value="">Any format</option><option value="print">Print</option><option value="ebook">Ebook</option><option value="audiobook">Audiobook</option></select></div>
+      <div><label for="pick-hours">Audiobook length</label><select id="pick-hours"><option value="">Any length</option><option value="2">Up to 2 hours</option><option value="4">Up to 4 hours</option><option value="8">Up to 8 hours</option></select></div>
+    </div>
+    <div class="actions"><button id="pick" class="primary">Pick 5</button></div>
+    <ul id="picks" class="books"></ul>
+  </section>
+
+  <section id="series-section" hidden>
+    <div class="heading"><h2>Next in series</h2><button id="close-series">Close</button></div>
+    <ul id="series" class="books"></ul>
+  </section>
+
+  <section id="books-section" hidden>
+    <div class="heading"><h2 id="books-title">Books</h2><div id="filters" role="group" aria-label="Show"></div></div>
+    <div class="tools">
+      <input id="find" type="search" autocomplete="off" aria-label="Find in this list" placeholder="Find a title or author">
+      <select id="only-format" aria-label="Format"><option value="">Any format</option><option value="print">Print</option><option value="ebook">Ebook</option><option value="audiobook">Audiobook</option></select>
+      <select id="only-library" aria-label="Library"></select>
+      <select id="sort" aria-label="Sort by"><option value="wait">Shortest wait first</option><option value="shelf">Shelf order</option><option value="title">Title</option><option value="author">Author</option></select>
+    </div>
+    <div class="actions" id="print-actions"></div>
+    <ul id="books" class="books"></ul>
+  </section>
+
+  <section>
+    <div class="heading"><h2>Holds and due dates</h2><button id="ics">Download all for any calendar (.ics)</button></div>
+    <ul id="holds"></ul>
+    <details>
+      <summary>Add a due date or pickup deadline</summary>
+      <form id="loan-form" class="fields">
+        <div><label for="loan-title">Book, or “12 picture books”</label><input id="loan-title" required autocomplete="off"></div>
+        <div><label for="loan-kind">What happens</label><select id="loan-kind"><option value="due">Due back</option><option value="pickup">Pick up by</option></select></div>
+        <div><label for="loan-date">Date</label><input id="loan-date" type="date" required></div>
+        <div><label for="loan-person">Person</label><select id="loan-person"></select></div>
+        <div class="end"><button>Add</button></div>
+      </form>
+    </details>
+  </section>
+
+  <details id="settings">
+    <summary>Libraries, branch and alerts</summary>
+    <div class="setup">
+      <div class="card">
+        <h2>Libraries</h2>
+        <ul id="libraries"></ul>
+        <form id="library-form">
+          <label for="library">Library name, or a Libby or BiblioCommons link</label>
+          <div class="inline"><input id="library" autocomplete="off" placeholder="Brooklyn Public Library"><button>Find</button></div>
+        </form>
+        <ul id="matches"></ul>
+      </div>
+      <div class="card">
+        <div id="branch-box">
+          <h2>Your branch</h2>
+          <form id="branch-form">
+            <label for="branch">Print books are checked on this branch’s shelf</label>
+            <div class="inline"><input id="branch" list="branches" autocomplete="off" placeholder="Start typing your town"><button>Save</button></div>
+            <datalist id="branches"></datalist>
+          </form>
+          <small id="branch-status" role="status"></small>
+        </div>
+        <h2 class="gap">Alerts</h2>
+        <label class="check"><input type="checkbox" id="alerts"> Once a day while Chrome is open, tell me when a waitlisted book becomes available</label>
+        <button id="check-alerts">Check now</button>
+        <h2 class="gap">On Goodreads</h2>
+        <label class="check"><input type="checkbox" id="auto"> Check the books I see at my libraries. When off, a button does it</label>
+        <label class="check"><input type="checkbox" id="corner"> Show the library button in the corner of the page</label>
+      </div>
+    </div>
+  </details>
+</main>
+<script src="ui.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,36 @@
+import { hasPrintCatalog } from './libraries.js';
+import { lookupKey, printKey } from './store.js';
+
+export const PRINT_FRESH_MS = 12 * 3600e3;
+export const FRESH_MS = 6 * 3600e3;
+export const isFresh = (answer) => !answer?.partial && Date.now() - answer?.at < FRESH_MS;
+
+/** Puts everything saved about one book together: the editions in the wanted formats, and whether it can be had now. */
+export function combine(book, formats, { libraries, branch }, saved) {
+  const wants = new Set(formats);
+  const answers = libraries.map((library) => ({ library, answer: saved[lookupKey(library, book)] }));
+  // The same catalog can be reached through two libraries on the list, so each record counts once.
+  const editions = [...new Map(answers
+    .flatMap(({ library, answer }) => (answer?.editions || []).map((e) => ({ ...e, library })))
+    .map((e) => [e.url || e, e])).values()]
+    .filter((e) => wants.has(e.format))
+    .sort((a, b) => a.waitDays - b.waitDays);
+  const printLibrary = libraries.find(hasPrintCatalog);
+  const print = printLibrary && wants.has('print') ? saved[printKey(printLibrary, branch, book)] : null;
+  const onShelf = Boolean(print?.found && (branch || print.onShelf));
+  const kind = onShelf || editions.some((e) => e.available) ? 'available'
+    : editions.length || print?.found ? 'waitlist'
+      : answers.length && answers.every((a) => a.answer) ? 'missing' : 'unchecked';
+  return { editions, print, onShelf, kind };
+}
+
+const byText = (get) => (a, b) => get(a).localeCompare(get(b));
+const wait = (row) => row.onShelf ? 0 : row.editions[0]?.waitDays ?? Infinity;
+const ORDERS = {
+  wait: (a, b) => wait(a) === wait(b) ? 0 : wait(a) - wait(b),
+  title: byText((row) => row.book.title.replace(/^(the|a|an) /i, '')),
+  author: byText((row) => row.book.author.split(' ').at(-1)),
+};
+
+/** Sorting never drops a row: anything without a wait goes last, and ties keep the shelf's order. */
+export const sortRows = (rows, order) => ORDERS[order] ? [...rows].sort(ORDERS[order]) : rows;

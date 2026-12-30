@@ -11,6 +11,36 @@
 <main>
   <h1>Shelf to Library</h1>
 
+  <section id="welcome" hidden>
+    <p>See which of your family’s books the library has, and when they are due.</p>
+    <div class="card">
+      <h2>1. Where do you borrow books?</h2>
+      <ul id="welcome-libraries" class="chosen"></ul>
+      <div id="welcome-find"></div>
+    </div>
+    <form id="welcome-form" class="card">
+      <h2>2. Which books?</h2>
+      <div class="choice" role="group" aria-label="Where the books come from">
+        <button type="button" data-from="goodreads">My Goodreads shelf</button>
+        <button type="button" data-from="list">A school or reading list</button>
+      </div>
+      <div data-welcome="goodreads">
+        <label for="welcome-shelf">Shelf</label>
+        <select id="welcome-shelf"><option value="to-read">Want to Read</option><option value="currently-reading">Currently Reading</option><option value="read">Read</option></select>
+        <small>Uses the Goodreads account you are signed in to in this browser.</small>
+      </div>
+      <div data-welcome="list">
+        <label for="welcome-name">Whose list is it?</label><input id="welcome-name" maxlength="30" autocomplete="off" placeholder="Child’s first name">
+        <label for="welcome-list">Paste the list, one book per line</label><textarea id="welcome-list" rows="6" placeholder="Wonder by R.J. Palacio"></textarea>
+      </div>
+      <p id="welcome-people" role="status"></p>
+      <p id="welcome-problem" class="error" role="alert"></p>
+      <div class="actions"><button class="primary" value="go">See what the library has</button><button value="more">Add one more person</button><button type="button" id="welcome-skip">Skip</button></div>
+    </form>
+  </section>
+
+  <div id="everything" hidden>
+
   <section id="news" class="card" hidden></section>
 
   <form id="quick-form">
@@ -85,8 +115,9 @@
     <ul id="books" class="books"></ul>
   </section>
 
-  <section>
+  <section id="dates">
     <div class="heading"><h2>Holds and due dates</h2><button id="ics">Download all for any calendar (.ics)</button></div>
+    <div id="libby" class="card"></div>
     <ul id="holds"></ul>
     <details>
       <summary>Add a due date or pickup deadline</summary>
@@ -107,7 +138,7 @@
         <h2>Libraries</h2>
         <ul id="libraries"></ul>
         <form id="library-form">
-          <label for="library">Library name, or a Libby or BiblioCommons link</label>
+          <label for="library">Town, ZIP code or library name, or a Libby or BiblioCommons link</label>
           <div class="inline"><input id="library" autocomplete="off" placeholder="Brooklyn Public Library"><button>Find</button></div>
         </form>
         <ul id="matches"></ul>
@@ -131,6 +162,7 @@
       </div>
     </div>
   </details>
+  </div>
 </main>
 <script src="ui.js"></script>
 <script type="module" src="app.js"></script>

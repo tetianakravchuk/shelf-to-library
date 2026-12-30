@@ -20,6 +20,7 @@ const {chromium}=require('/opt/node-tools/node_modules/playwright'); const fs=re
   if(u.host==='catalog.cwmars.org'){print.push(Date.now()); if(limited)return r.fulfill({status:429,body:''}); return H(r,'<p>No Results Found</p>');}
   return r.abort();});
  const ok=(n,v,x='')=>console.log(v?'PASS':'FAIL',n,x); const p=await c.newPage(); p.on('pageerror',e=>errs.push(e.message));
+ await sw.evaluate(()=>chrome.storage.local.set({setup:'done',libraries:[['cwmars','CW MARS'],['bpl','Boston Public Library'],['ocln','Old Colony Library Network']].map(([key,name])=>({system:'overdrive',key,name,place:'MA'}))}));
  await p.goto(`chrome-extension://${id}/app.html`); await p.waitForSelector('#libraries li',{state:'attached'});
  await p.evaluate(()=>{window.long=0;new PerformanceObserver(l=>l.getEntries().forEach(e=>{window.long+=e.duration;window.worst=Math.max(window.worst||0,e.duration)})).observe({type:'longtask'})});
  await p.evaluate(()=>{const i=document.querySelector('#user');}); let t=Date.now(); await p.click('#edit-person'); await p.fill('#user','https://www.goodreads.com/user/show/5'); await p.click('#person-form .primary');

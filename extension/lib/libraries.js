@@ -47,9 +47,16 @@ export async function findLibraries(input) {
     const info = await getJson(`${THUNDER}/${link.key}`);
     return [{ ...link, name: info.name || link.key, place: 'Libby' }];
   }
-  const data = await getJson(`${LOCATE}/${encodeURIComponent(input.trim())}`);
+  const locate = async (text) => (await getJson(`${LOCATE}/${encodeURIComponent(text)}`)).branches || [];
+  let branches = await locate(input.trim());
+  // The search knows "Austin" but answers nothing to "Austin, TX", which is how people write it.
+  const town = input.trim().match(/^(.+?)(?:\s*,\s*([a-z .]+)|\s+([a-z]{2}))$/i);
+  if (!branches.length && town) {
+    const region = (town[2] || town[3]).replace(/\./g, '').trim().toLowerCase();
+    branches = (await locate(town[1])).filter((b) => [b.regionCode, b.region].some((r) => r?.toLowerCase() === region));
+  }
   const found = new Map();
-  for (const branch of data.branches || []) {
+  for (const branch of branches) {
     for (const system of branch.systems || []) {
       if (!system.fulfillmentId || found.has(system.fulfillmentId)) continue;
       found.set(system.fulfillmentId, {

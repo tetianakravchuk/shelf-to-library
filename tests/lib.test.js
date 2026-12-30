@@ -204,3 +204,92 @@ test('the same book under another name', async () => {
   assert.equal(tidyTitle('The Quiet Garden, 25th anniversary edition: Growing Things Slowly', 'Dan Sato'), 'The Quiet Garden: Growing Things Slowly');
   assert.equal(tidyTitle('Death by Chocolate', 'Sally Berneathy'), 'Death by Chocolate');
 });
+
+// Libby: made-up titles in the layout its page keeps in the browser
+const NOW = new Date(2026, 11, 30, 12).getTime();
+const at = (days) => NOW + days * 86400e3;
+const SHELF = {
+  loans: [{ titleId: '1', cardId: '900', websiteId: '82', expireTime: at(3) }, { titleId: '2', cardId: '901', websiteId: '82', expireTime: null }, { titleId: '9', cardId: '900', websiteId: '82', expireTime: at(2) }],
+  holds: [
+    { titleId: '3', cardId: '900', websiteId: '75', isAvailable: true, expireTime: at(2), waitDays: 0 },
+    { titleId: '4', cardId: '900', websiteId: '75', isAvailable: false, suspendTime: 0, waitDays: 14 },
+    { titleId: '5', cardId: '900', websiteId: '75', isAvailable: false, suspendTime: at(40), waitDays: 2 },
+    { titleId: '6', cardId: '900', websiteId: '75', isAvailable: false },
+  ],
+  titles: [['1', 'The Paper Lantern', 'Ada Finch'], ['3', 'Moon Soup', 'Lee Park'], ['4', 'Quiet Rivers', 'Dan Sato'], ['5', 'Tall Grass', 'Ada Finch'], ['9', 'Some Magazine', '', 'magazine']]
+    .map(([titleId, title, author, format = 'book']) => ({ titleId, title, author, format })),
+  libraries: [{ websiteId: '82', name: 'CW MARS' }, { websiteId: '75', name: 'Boston Public Library' }],
+};
+
+test('Libby loans and holds become dates, and a missing date is counted', async () => {
+  const { readShelf } = await import('../extension/lib/libby.js');
+  const { items, unread } = readShelf(SHELF, NOW);
+  assert.equal(unread, 1);
+  assert.deepEqual(items.map((i) => [i.title, i.kind, i.date, Boolean(i.paused)]), [
+    ['Moon Soup', 'pickup', '2027-01-01', false], ['The Paper Lantern', 'due', '2027-01-02', false],
+    ['Quiet Rivers', 'estimate', '2027-01-13', false], ['Tall Grass', 'estimate', '2027-02-08', true],
+  ]);
+  assert.equal(items[1].library, 'CW MARS');
+  assert.ok(!JSON.stringify(items).includes('"900"'), 'card numbers are not kept');
+  assert.deepEqual(readShelf({}, NOW), { items: [], unread: 0 });
+});
+
+test('another visit to Libby updates saved dates', async () => {
+  const { readShelf, mergeShelf, newItems, skipKey } = await import('../extension/lib/libby.js');
+  const { items } = readShelf(SHELF, NOW);
+  const saved = items.map((i) => ({ ...i, libby: true, profile: 'kid' }));
+  const typed = { id: 'typed-1', title: '12 picture books', kind: 'due', date: '2027-01-05', url: '' };
+  assert.deepEqual(mergeShelf(items, [...saved, typed]).changed, 0);
+  // Renewed, borrowed, cancelled
+  const later = readShelf({ ...SHELF,
+    loans: [{ ...SHELF.loans[0], expireTime: at(20) }, { titleId: '3', cardId: '900', websiteId: '75', expireTime: at(21) }],
+    holds: SHELF.holds.filter((h) => h.titleId !== '3' && h.titleId !== '5') }, NOW);
+  const { holds, changed, removed } = mergeShelf(later.items, [...saved, typed]);
+  assert.deepEqual([changed, removed], [2, 1]);
+  const lantern = holds.find((h) => h.title === 'The Paper Lantern');
+  assert.deepEqual([lantern.date, lantern.was, lantern.profile], ['2027-01-19', '2027-01-02', 'kid']);
+  const soup = holds.find((h) => h.title === 'Moon Soup');
+  assert.deepEqual([soup.kind, soup.was, soup.id], ['due', undefined, items[0].id]);
+  assert.ok(holds.includes(typed));
+  assert.equal(mergeShelf([], saved, 1).holds.length, 4, 'nothing is dropped while some loans are unreadable');
+  // A date added by hand for the same Libby book is taken over, not doubled, and stays on the next visits
+  const byHand = { id: '10-cwmars-ebook', title: 'Quiet Rivers', kind: 'estimate', date: '2027-01-20', url: 'https://libbyapp.com/library/bpl/everything/page-1/4', profile: 'kid' };
+  const once = mergeShelf(items, [byHand]);
+  assert.equal(once.holds[0].id, '10-cwmars-ebook');
+  assert.equal(mergeShelf(items, once.holds).holds.length, 1);
+  assert.equal(newItems(items, once.holds, []).length, 3);
+  // Turned down while waiting, offered again when ready
+  const waiting = items[2];
+  assert.equal(newItems([waiting], [], [skipKey(waiting)]).length, 0);
+  assert.equal(newItems([{ ...waiting, kind: 'pickup' }], [], [skipKey(waiting)]).length, 1);
+});
+
+test('whose book it is comes from one child’s list, or the card', async () => {
+  const { guessPerson } = await import('../extension/lib/libby.js');
+  const kids = [{ id: 'a' }, { id: 'b' }];
+  const book = { title: 'Moon Soup', author: 'Lee Park' };
+  const item = { title: 'Moon Soup', author: 'Lee Park', card: 'x' };
+  assert.equal(guessPerson(item, kids, { a: [book] }, { x: 'b' }), 'a');
+  assert.equal(guessPerson(item, kids, { a: [book], b: [book] }, {}), '');
+  assert.equal(guessPerson(item, kids, {}, { x: 'b' }), 'b');
+  assert.equal(guessPerson(item, kids, {}, { x: 'gone' }), '');
+});
+
+test('this week leaves out what needs nothing', async () => {
+  const { thisWeek, dayName, eventTitle } = await import('../extension/lib/calendar.js');
+  const h = (title, kind, date, libby) => ({ title, kind, date, libby });
+  const list = [h('late', 'due', '2026-12-28'), h('ended', 'due', '2026-12-28', true), h('old guess', 'estimate', '2026-12-28'), h('sixth day', 'pickup', '2027-01-05'), h('next week', 'due', '2027-01-06'), h('now', 'due', '2026-12-30', true)];
+  assert.deepEqual(thisWeek(list, '2026-12-30').map((x) => x.title), ['late', 'now', 'sixth day']);
+  assert.deepEqual(['2026-12-28', '2026-12-30', '2026-12-31', '2027-01-01'].map((d) => dayName(d, '2026-12-30')), ['Overdue', 'Today', 'Tomorrow', 'Friday, Jan 1']);
+  assert.equal(eventTitle(list[1]), 'Libby loan ends today: ended');
+});
+
+test('a town with its state is found', async () => {
+  const { findLibraries } = await import('../extension/lib/libraries.js');
+  const real = globalThis.fetch;
+  const branch = (regionCode, region, id) => ({ city: 'Austin', regionCode, region, systems: [{ fulfillmentId: id, name: id }] });
+  globalThis.fetch = async (url) => new Response(JSON.stringify({ branches: /\/austin$/i.test(decodeURIComponent(url)) ? [branch('MN', 'Minnesota', 'selco'), branch('TX', 'Texas', 'austin')] : [] }));
+  try {
+    for (const text of ['Austin, TX', 'Austin TX', 'austin, texas']) assert.deepEqual((await findLibraries(text)).map((l) => l.key), ['austin'], text);
+  } finally { globalThis.fetch = real; }
+});

@@ -2,7 +2,8 @@ import { parseGoodreadsUser, fetchShelf, findOwnId, SignInNeeded } from './lib/g
 import { findLibraries, checkBook, lookUpBook, fetchSeries, libbySearchUrl, settleLibrary, hasPrintCatalog, PRINT_PARTNERS, printSearchUrl, HttpError } from './lib/libraries.js';
 import { normalize, stripSeries } from './lib/match.js';
 import { combine, isFresh, PRINT_FRESH_MS, sortRows } from './lib/answers.js';
-import { addDays, googleCalendarUrl, icsFile, isoDate } from './lib/calendar.js';
+import { addDays, dayName, googleCalendarUrl, icsFile, isoDate, whatToDo } from './lib/calendar.js';
+import { FAMILY, guessPerson, LIBBY_ACCESS, LIBBY_SHELF, newItems, skipKey } from './lib/libby.js';
 import { furthestRead, listText, parseList } from './lib/lists.js';
 import { atCatalogPace, BATCH, branchExists, CatalogRefused, checkPrint, PACE_MS } from './lib/print.js';
 import { BRANCHES } from './lib/branches.js';
@@ -527,7 +528,7 @@ function setHolds(holds) {
 
 function dateButton(book, e, owner, kind) {
   const id = holdId(book, e);
-  const tracked = state.holds.some((h) => h.id === id);
+  const tracked = state.holds.some((h) => h.id === id || (h.titleId && e.url.endsWith(`/page-1/${h.titleId}`)));
   return el('button', {
     textContent: tracked ? 'In my dates' : kind === 'due' ? 'Add due date' : 'Add hold date', disabled: tracked,
     ariaLabel: `${kind === 'due' ? 'Add due date' : 'Add hold date'} for ${book.title} (${e.format})`,
@@ -558,16 +559,17 @@ function showHolds() {
       type: 'date', value: hold.date, ariaLabel: `Date for ${hold.title}`,
       onchange: () => date.value ? update({ date: date.value }) : showHolds(),
     });
-    const late = hold.kind !== 'estimate' && hold.date < today ? 'overdue' : '';
+    const late = hold.kind !== 'estimate' && hold.date < today ? (hold.libby ? 'ended' : 'overdue') : '';
+    const moved = hold.was ? `was ${dayName(hold.was, '')}, changed in Libby: add it to your calendar again` : '';
     return el('li', {},
       el('div', {}, hold.url ? link(hold.url, hold.title) : el('span', { textContent: hold.title }),
-        everyone() ? el('span', { className: 'who', textContent: person(hold.profile)?.name || '' }) : null,
-        el('small', { className: late ? 'error' : '', textContent: [hold.format, hold.library, late].filter(Boolean).join(', ') })),
+        everyone() ? el('span', { className: 'who', textContent: person(hold.profile)?.name || 'Family' }) : null,
+        el('small', { className: late === 'overdue' ? 'error' : '', textContent: [hold.format, hold.library, hold.paused && 'paused in Libby', late, moved].filter(Boolean).join(', ') })),
       el('div', { className: 'controls' }, kind, date,
-        link(googleCalendarUrl(forCalendar(hold)), 'Add to Google Calendar'),
+        googleLink(hold),
         el('button', {
           textContent: 'Remove', ariaLabel: `Remove ${hold.title} from my dates`,
-          onclick: () => { setHolds(state.holds.filter((h) => h.id !== hold.id)); showBooks(); },
+          onclick: () => { if (hold.libby) skip([hold]); setHolds(state.holds.filter((h) => h.id !== hold.id)); showBooks(); showLibby(); },
         })));
   }));
   if (!holds.length) $('holds').append(el('p', { textContent: 'No dates yet. Add one from a book above, or type one in below.' }));
@@ -582,12 +584,114 @@ $('loan-form').onsubmit = (event) => {
   $('loan-title').value = '';
 };
 
-$('ics').onclick = () => {
-  const shown = state.holds.filter((h) => everyone() || person().guest || h.profile === state.active);
-  const url = URL.createObjectURL(new Blob([icsFile(shown.map(forCalendar))], { type: 'text/calendar' }));
+/** Once a changed date is on its way to the calendar, the reminder about it goes. */
+const sent = (holds) => { if (holds.some((h) => h.was)) setHolds(state.holds.map((h) => holds.some((x) => x.id === h.id) ? { ...h, was: undefined } : h)); };
+const googleLink = (hold) => Object.assign(link(googleCalendarUrl(forCalendar(hold)), 'Add to Google Calendar'), { onclick: () => setTimeout(() => sent([hold])) });
+
+function download(holds) {
+  const url = URL.createObjectURL(new Blob([icsFile(holds.map(forCalendar))], { type: 'text/calendar' }));
   el('a', { href: url, download: 'library-dates.ics' }).click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-};
+  sent(holds);
+}
+$('ics').onclick = () => download(state.holds.filter((h) => everyone() || person().guest || h.profile === state.active));
+
+// Dates from Libby
+
+const libby = { on: false, found: null, skipped: [], cards: {}, saved: null };
+
+async function loadLibby() {
+  const saved = await chrome.storage.local.get({ libby: null, libbySkipped: [], cardPeople: {} });
+  Object.assign(libby, { found: saved.libby, skipped: saved.libbySkipped, cards: saved.cardPeople, on: await chrome.permissions.contains(LIBBY_ACCESS) });
+}
+
+function skip(items) {
+  libby.skipped = [...new Set([...libby.skipped, ...items.map(skipKey)])];
+  save({ libbySkipped: libby.skipped });
+}
+
+const openLibby = () => chrome.tabs.create({ url: LIBBY_SHELF });
+
+async function turnOnLibby() {
+  // Chrome shows its question only right after a click, so nothing may come before this line.
+  if (!(await chrome.permissions.request(LIBBY_ACCESS))) return status('Libby was not turned on. You can still type dates in below.');
+  await chrome.runtime.sendMessage({ type: 'watch-libby' });
+  await loadLibby();
+  showLibby();
+  openLibby();
+}
+
+async function turnOffLibby() {
+  await chrome.permissions.remove(LIBBY_ACCESS);
+  await chrome.scripting.unregisterContentScripts({ ids: ['libby'] }).catch(() => { /* Chrome removed it already */ });
+  await chrome.storage.local.remove(['libby', 'libbySkipped', 'cardPeople']);
+  await loadLibby();
+  showLibby();
+  status('Libby is no longer read. Your saved dates stay.');
+}
+
+const realPeople = () => state.profiles.filter((p) => !p.guest);
+
+function showLibby() {
+  const card = $('libby');
+  if (!libby.on) {
+    return card.replaceChildren(
+      el('strong', { textContent: 'Get your due dates from Libby' }),
+      el('p', { textContent: 'No typing: loans and holds come from your own Libby page, and you see them before anything is saved.' }),
+      el('div', { className: 'actions' }, el('button', { className: 'primary', textContent: 'Read my dates from Libby', onclick: turnOnLibby })),
+      el('small', { textContent: 'Chrome will ask for access to libbyapp.com. The dates stay in this browser. Nothing is borrowed, returned or changed.' }));
+  }
+  const foot = () => el('div', { className: 'actions' }, el('button', { textContent: 'Open Libby', onclick: openLibby }), el('button', { textContent: 'Stop reading Libby', onclick: turnOffLibby }));
+  if (!libby.found) return card.replaceChildren(el('strong', { textContent: 'Open Libby once, signed in' }), el('p', { textContent: 'Your dates appear here a few seconds later.' }), foot());
+
+  const news = newItems(libby.found.items, state.holds, libby.skipped);
+  const unread = libby.found.unread ? el('p', { className: 'error', textContent: `${plural(libby.found.unread, 'loan')} had no date the extension could read. Look at your shelf in Libby.` }) : null;
+  const when = el('small', { textContent: `Last read from Libby: ${new Date(libby.found.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}. Dates update each time you open Libby in this browser.` });
+  if (!news.length) {
+    const saved = libby.saved?.map((id) => state.holds.find((h) => h.id === id)).filter(Boolean);
+    return card.replaceChildren(...(saved?.length ? [
+      el('strong', { textContent: `${plural(saved.length, 'date')} saved. Now put ${saved.length === 1 ? 'it' : 'them'} on your calendar` }),
+      el('div', { className: 'actions' }, el('button', { className: 'primary', textContent: 'Download for my calendar (.ics)', onclick: () => download(saved) })),
+      el('small', { textContent: 'Or press “Add to Google Calendar” beside each date below.' }),
+    ] : [el('strong', { textContent: 'Your Libby dates are up to date' })]), ...(unread ? [unread] : []), when, foot());
+  }
+
+  const people = realPeople();
+  const rows = news.map((item) => {
+    const box = el('input', { type: 'checkbox', checked: item.kind !== 'estimate', onchange: () => count() });
+    const who = el('select', { ariaLabel: `Whose book is ${item.title}?` },
+      el('option', { value: '', textContent: 'Whose book?' }), people.map((p) => el('option', { value: p.id, textContent: p.name })), el('option', { value: FAMILY, textContent: 'Whole family' }));
+    who.value = guessPerson(item, people, state.books, libby.cards);
+    const line = el('li', {}, el('label', {}, box, el('span', {}, item.title,
+      el('small', { textContent: `${whatToDo(item)} ${dayName(item.date).replace(/^T(?=o)/, 't')}${item.paused ? ' (paused in Libby)' : ''}, ${item.library}` }))), people.length > 1 ? who : null);
+    return { item, box, who, line };
+  });
+  const saveButton = el('button', { className: 'primary', onclick: () => keep(rows) });
+  const count = () => { const n = rows.filter((r) => r.box.checked).length; saveButton.textContent = n ? `Save ${plural(n, 'date')}` : 'Save none of these'; };
+  const waiting = rows.filter((r) => r.item.kind === 'estimate');
+  const firm = rows.filter((r) => r.item.kind !== 'estimate');
+  const all = el('button', { type: 'button', textContent: 'Tick all', onclick: () => { waiting.forEach((r) => { r.box.checked = true; }); count(); } });
+  count();
+  card.replaceChildren(
+    el('strong', { textContent: firm.length ? `Add ${plural(firm.length, 'date')} to your calendar?` : 'Nothing is due in Libby' }),
+    ...(firm.length ? [el('ul', {}, firm.map((r) => r.line))] : []),
+    ...(waiting.length ? [el('h3', { textContent: 'Waiting holds, with Libby’s estimate' }), all, el('ul', {}, waiting.map((r) => r.line))] : []),
+    ...(unread ? [unread] : []), el('div', { className: 'actions' }, saveButton), when, foot());
+}
+
+function keep(rows) {
+  const chosen = rows.filter((r) => r.box.checked);
+  const undecided = realPeople().length > 1 && chosen.find((r) => !r.who.value);
+  if (undecided) { undecided.who.focus(); return status(`Choose whose book “${undecided.item.title}” is, or “Whole family”.`, true); }
+  status('');
+  skip(rows.filter((r) => !r.box.checked).map((r) => r.item));
+  for (const { item, who } of chosen) if (who.value) libby.cards[item.card] = who.value;
+  save({ cardPeople: libby.cards });
+  libby.saved = chosen.map((r) => r.item.id);
+  setHolds([...state.holds, ...chosen.map(({ item: { card, ...item }, who }) => ({ ...item, profile: who.value || realPeople()[0].id }))]);
+  showLibby();
+  showBooks();
+}
 
 // Settings
 
@@ -691,6 +795,70 @@ async function showNews() {
     el('button', { textContent: 'Dismiss', onclick: async () => { await chrome.storage.local.remove('news'); showNews(); } }));
 }
 
+// Welcome: a new reader chooses a library and adds books, and only then meets the rest of the page
+
+let from = 'goodreads';
+function showFrom(value) {
+  from = value;
+  for (const b of document.querySelectorAll('[data-from]')) b.ariaPressed = String(b.dataset.from === from);
+  for (const b of document.querySelectorAll('[data-welcome]')) b.hidden = b.dataset.welcome !== from;
+}
+for (const b of document.querySelectorAll('[data-from]')) b.onclick = () => showFrom(b.dataset.from);
+
+const added = []; // people added on the welcome page
+
+function showWelcome() {
+  const isNew = state.setup === 'new';
+  $('welcome').hidden = !isNew;
+  $('everything').hidden = isNew;
+  if (!isNew) return;
+  $('welcome-libraries').replaceChildren(...state.libraries.map((library) => el('li', {}, el('span', {}, `✓ ${library.name}`, el('small', { textContent: library.place })),
+    el('button', { textContent: 'Remove', ariaLabel: `Remove ${library.name}`, onclick: () => setLibraries(state.libraries.filter((l) => l !== library)) }))));
+  $('welcome-people').textContent = added.map((p) => `✓ ${p.name}: ${p.source === 'list' ? plural(state.books[p.id].length, 'book') : 'Goodreads shelf'}`).join('   ');
+}
+
+/** Without a library nothing works, so that step then stands first. */
+function placeSettings() {
+  const missing = !state.libraries.length;
+  $('settings').open = missing;
+  if (missing) $('people').before($('settings')); else $('everything').append($('settings'));
+}
+
+function finishWelcome() {
+  state.setup = 'done';
+  placeSettings();
+  save({ setup: 'done' });
+  showWelcome();
+}
+
+$('welcome-form').onsubmit = async (event) => {
+  event.preventDefault();
+  const more = event.submitter?.value === 'more';
+  const problem = (text) => { $('welcome-problem').textContent = text; };
+  problem('');
+  const books = from === 'list' ? parseList($('welcome-list').value) : [];
+  const nothingTyped = from === 'list' && !$('welcome-list').value.trim();
+  if (!(added.length && !more && nothingTyped)) {
+    if (from === 'list' && !books.length) return problem('Paste at least one book, such as “Wonder by R.J. Palacio”.');
+    const p = { id: newId(), name: from === 'list' ? $('welcome-name').value.trim() || 'My list' : 'Me', source: from, user: '', shelf: from === 'list' ? 'to-read' : $('welcome-shelf').value, formats: FORMATS };
+    if (!(from === 'goodreads' && added.some((x) => x.source === 'goodreads'))) {
+      added.push(p);
+      if (from === 'list') await setBooks(p, books);
+    }
+    state.profiles = [...added]; // in place of the empty “Me” that every new copy starts with
+    state.active = added.length > 1 ? 'all' : added[0].id;
+    await saveProfiles();
+    await save({ active: state.active });
+    $('welcome-name').value = $('welcome-list').value = '';
+  }
+  if (more) { showFrom('list'); showWelcome(); return $('welcome-name').focus(); }
+  if (!state.libraries.length) { showWelcome(); $('welcome-find').querySelector('input').focus(); return problem('Choose your library first, in step 1.'); }
+  finishWelcome();
+  render();
+  checkPeople(activePeople());
+};
+$('welcome-skip').onclick = () => { finishWelcome(); render(); };
+
 // Start
 
 async function loadAnswers() {
@@ -703,14 +871,17 @@ async function loadAnswers() {
 
 function render() {
   $('person').hidden = !state.editing;
+  showWelcome();
   showPeople();
   showLibraries();
   showBooks();
   showHolds();
+  showLibby();
 }
 
 await dropOldAnswers();
 await loadAnswers();
+await loadLibby();
 
 // Opened from someone's Goodreads page: show that person without saving them.
 const params = new URLSearchParams(location.search);
@@ -725,18 +896,20 @@ if (params.has('user')) {
 }
 if (!everyone() && !person()) state.active = state.profiles.length > 1 ? 'all' : state.profiles[0].id;
 
+showFrom('goodreads');
 $('branches').append(...BRANCHES.map((value) => el('option', { value })));
 $('branch').value = state.branch;
 $('alerts').checked = state.alerts;
 $('auto').checked = state.auto;
 $('corner').checked = state.corner;
 $('loan-date').value = addDays(isoDate(new Date()), LOAN_DAYS);
-$('settings').open = !state.libraries.length || params.has('settings');
-// Without a library nothing works, so a new reader meets that step first.
-if (!state.libraries.length) $('people').before($('settings'));
+$('welcome-find').append(stlUi.chooser(() => { $('welcome-problem').textContent = ''; }));
+placeSettings();
+if (params.has('settings')) $('settings').open = true;
 render();
 showNews();
 if (params.has('settings')) $('settings').scrollIntoView();
+if (params.has('dates')) $('dates').scrollIntoView();
 if (params.get('find')) quickCheck(params.get('find'));
 
 // Books checked on Goodreads pages in other tabs show up here too.
@@ -745,6 +918,9 @@ chrome.storage.onChanged.addListener((changes) => {
     if (key.startsWith(LOOKUP) && newValue) state.answers[key] = newValue;
     // A library chosen on a Goodreads page or in the popup.
     if (key === 'libraries' && JSON.stringify(newValue) !== JSON.stringify(state.libraries)) { state.libraries = newValue || []; render(); }
+    // Libby was opened in another tab.
+    if (key === 'holds' && JSON.stringify(newValue) !== JSON.stringify(state.holds)) { state.holds = newValue || []; showHolds(); showLibby(); }
+    if (key === 'libby' && JSON.stringify(newValue?.items) !== JSON.stringify(libby.found?.items)) loadLibby().then(showLibby);
   }
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) showBooks(); });

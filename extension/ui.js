@@ -29,7 +29,7 @@ globalThis.stlUi = (() => {
 
   /** A library search that works right where it stands. */
   function chooser(onAdded) {
-    const input = el('input', { placeholder: 'Library name, such as Boston Public Library', ariaLabel: 'Library name or link' });
+    const input = el('input', { placeholder: 'Town, ZIP code or library name', ariaLabel: 'Town, ZIP code or library name' });
     const results = el('ul', { role: 'status' });
     const say = (textContent) => results.replaceChildren(el('li', { textContent }));
     const form = el('form', { onsubmit: async (event) => {
@@ -153,5 +153,5 @@ globalThis.stlUi = (() => {
     }
   }
 
-  return { el, link, waitText, stock, send, STYLE, chooser, lines, Checker };
+  return { el, link, count, waitText, stock, send, STYLE, chooser, lines, Checker };
 })();

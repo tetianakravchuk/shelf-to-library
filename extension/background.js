@@ -3,6 +3,7 @@ import { libraryId, loadState, lookupKey, printKey } from './lib/store.js';
 import { parseList } from './lib/lists.js';
 import { combine, isFresh, PRINT_FRESH_MS } from './lib/answers.js';
 import { atCatalogPace, CatalogRefused, checkPrint } from './lib/print.js';
+import { LIBBY_ACCESS, mergeShelf, newItems, readShelf, skipKey } from './lib/libby.js';
 import { alertText, findNewlyAvailable } from './lib/alerts.js';
 
 const DAILY = 'daily-check';
@@ -21,6 +22,7 @@ async function schedule() {
 }
 chrome.runtime.onInstalled.addListener(({ reason }) => {
   schedule();
+  watchLibby(); // an update clears page scripts that were added later
   // Works on every website without asking for access to any: Chrome hands over only the highlighted words.
   chrome.contextMenus.removeAll(() => chrome.contextMenus.create({ id: 'check-selection', title: 'Check “%s” at my library', contexts: ['selection'] }));
   if (reason === 'install') openApp();
@@ -38,7 +40,43 @@ chrome.contextMenus.onClicked.addListener(({ menuItemId, selectionText }) => {
   const text = (selectionText || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if (menuItemId === 'check-selection' && text) openApp(`?${new URLSearchParams({ find: text })}`);
 });
-chrome.runtime.onStartup.addListener(schedule);
+chrome.runtime.onStartup.addListener(() => { schedule(); watchLibby(); });
+chrome.permissions.onAdded.addListener(() => watchLibby());
+
+// Dates from the reader's own Libby page
+
+const LIBBY_SCRIPT = { id: 'libby', matches: LIBBY_ACCESS.origins, js: ['ui.js', 'libby-page.js'], runAt: 'document_idle' };
+
+/** Libby is read only when the reader has allowed the site, which Chrome asks after a click. */
+async function watchLibby() {
+  if (!(await chrome.permissions.contains(LIBBY_ACCESS))) return;
+  if ((await chrome.scripting.getRegisteredContentScripts({ ids: ['libby'] })).length) return;
+  try { await chrome.scripting.registerContentScripts([LIBBY_SCRIPT]); } catch { /* two events at once: it is there already */ }
+}
+
+/** Updates the saved dates, keeps the rest for the reader to look at, and says what the note on the page should tell. */
+async function takeShelf(shelf) {
+  const { signedIn, readable } = shelf;
+  if (!signedIn || !readable) return { signedIn, readable };
+  const { items, unread } = readShelf(shelf);
+  const state = await loadState();
+  const { libbySkipped = [] } = await chrome.storage.local.get('libbySkipped');
+  const { holds, changed } = mergeShelf(items, state.holds, unread);
+  const skipped = libbySkipped.filter((key) => items.some((item) => skipKey(item) === key));
+  await chrome.storage.local.set({
+    libby: { at: Date.now(), items, unread }, libbySkipped: skipped,
+    ...(JSON.stringify(holds) === JSON.stringify(state.holds) ? {} : { holds }),
+  });
+  const news = newItems(items, holds, skipped);
+  const waiting = news.filter((item) => item.kind === 'estimate').length;
+  return { signedIn, readable, changed, unread, waiting, deadlines: news.length - waiting };
+}
+
+async function skipNewDates() {
+  const { holds } = await loadState();
+  const { libby, libbySkipped = [] } = await chrome.storage.local.get(['libby', 'libbySkipped']);
+  await chrome.storage.local.set({ libbySkipped: [...libbySkipped, ...newItems(libby?.items || [], holds, libbySkipped).map(skipKey)] });
+}
 
 async function dailyCheck() {
   const state = await loadState();
@@ -167,6 +205,10 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     chrome.action.setBadgeBackgroundColor({ color: '#1f6b4a' });
     chrome.action.setBadgeText({ tabId: sender.tab.id, text: String(message.text).slice(0, 4) });
   }
+  if (message.type === 'libby-shelf' && sender.url?.startsWith('https://libbyapp.com/')) { takeShelf(message.shelf).then(reply, () => reply(null)); return true; }
+  if (message.type === 'libby-skip') skipNewDates();
+  if (message.type === 'watch-libby') { watchLibby().then(() => reply(true), () => reply(false)); return true; }
+  if (message.type === 'open-dates') openApp('?dates=1');
   if (message.type === 'open-app') openApp();
   if (message.type === 'check-alerts') { dailyCheck().then(reply, () => reply(null)); return true; }
   return false;

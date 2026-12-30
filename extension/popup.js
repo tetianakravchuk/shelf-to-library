@@ -1,15 +1,19 @@
 import { parseGoodreadsUser } from './lib/goodreads.js';
+import { dayName, thisWeek, whatToDo } from './lib/calendar.js';
+import { LIBBY_ACCESS, LIBBY_SHELF, newItems } from './lib/libby.js';
 import { loadState } from './lib/store.js';
 
-const { el, send, STYLE, chooser, lines, Checker } = stlUi;
+const { el, send, count, STYLE, chooser, lines, Checker } = stlUi;
 const FILES = ['page-books.js', 'ui.js', 'content.js'];
 const AT_ONCE = 20;
+const WEEK_ROWS = 6;
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 const onGoodreads = Boolean(tab?.url?.startsWith('https://www.goodreads.com/'));
 
 const root = document.getElementById('root').attachShadow({ mode: 'open' });
 const text = el('input', { placeholder: 'Any book: Wonder by R.J. Palacio', ariaLabel: 'Check any book', maxLength: 200 });
 const typed = el('div', { role: 'status' });
+const week = el('section');
 const libraries = el('div');
 const page = el('div');
 
@@ -31,11 +35,44 @@ async function checkText() {
 }
 
 root.append(
-  el('style', { textContent: `${STYLE} header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; } header b { flex: 1; font-size: 16px; } h2 { font-size: 14px; margin: 12px 0 6px; }` }),
+  el('style', { textContent: `${STYLE} header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; } header b { flex: 1; font-size: 16px; } h2 { font-size: 14px; margin: 12px 0 6px; }
+    section { border-bottom: 1px solid #dce1dd; margin-bottom: 12px; padding-bottom: 8px; } section:empty { display: none; } section h2 { margin-top: 0; }
+    .day { font-weight: 600; margin: 8px 0 2px; } .late { color: #a3261b; } .due { padding: 2px 0; } .who { display: inline-block; border: 1px solid #aebbb3; border-radius: 10px; padding: 0 8px; font-size: 12px; margin-left: 6px; }` }),
   el('header', {}, el('b', { textContent: 'Shelf to Library' }), el('button', { textContent: 'Open my books', onclick: () => openApp() })),
-  libraries,
+  week, libraries,
   el('form', { onsubmit: (event) => { event.preventDefault(); checkText(); } }, text, el('button', { textContent: 'Check' })),
   typed, page);
+
+const openPage = (url) => chrome.tabs.create({ url });
+const openDates = () => openPage(chrome.runtime.getURL('app.html?dates=1'));
+
+/** What to pick up, borrow or take back in the next seven days, and for whom. */
+async function showWeek() {
+  const { holds, profiles, libraries: mine } = await loadState();
+  const { libby, libbySkipped = [] } = await chrome.storage.local.get(['libby', 'libbySkipped']);
+  const libbyOn = await chrome.permissions.contains(LIBBY_ACCESS);
+  if (!mine.length && !holds.length) return week.replaceChildren(); // a new reader chooses a library first
+  const fresh = newItems(libby?.items || [], holds, libbySkipped).filter((item) => item.kind !== 'estimate').length;
+  const soon = thisWeek(holds);
+  const rows = [];
+  let day = '';
+  for (const hold of soon.slice(0, WEEK_ROWS)) {
+    const name = dayName(hold.date);
+    if (name !== day) rows.push(el('div', { className: `day ${name === 'Overdue' ? 'late' : ''}`, textContent: day = name }));
+    const who = profiles.length > 1 && (profiles.find((p) => p.id === hold.profile)?.name || 'Family');
+    rows.push(el('div', { className: 'due' }, `${whatToDo(hold).replace(/ by$/, '')}: `,
+      hold.url ? el('a', { href: hold.url, target: '_blank', rel: 'noreferrer', textContent: hold.title }) : hold.title, who ? el('span', { className: 'who', textContent: who }) : null));
+  }
+  const more = soon.length - WEEK_ROWS;
+  const read = libbyOn && libby ? `Libby read ${new Date(libby.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}. ` : '';
+  week.replaceChildren(el('h2', { textContent: 'This week' }),
+    ...(rows.length ? rows : [el('p', { textContent: holds.length ? 'Nothing to pick up or take back.' : 'No dates saved yet.' })]),
+    ...(more > 0 ? [el('p', {}, el('small', { textContent: `and ${count(more, 'more date')}` }))] : []),
+    ...(fresh ? [el('p', {}, el('b', { textContent: `${count(fresh, 'new date')} from Libby ` }), el('button', { className: 'main', textContent: 'Show', onclick: openDates }))] : []),
+    el('p', {}, el('small', {}, read,
+      libbyOn ? el('a', { href: LIBBY_SHELF, target: '_blank', rel: 'noreferrer', textContent: 'Open Libby to update' }) : el('button', { textContent: 'Get due dates from Libby', onclick: openDates }),
+      ' ', holds.length ? el('button', { textContent: 'All dates', onclick: openDates }) : null)));
+}
 
 async function showLibraries() {
   const { libraries: mine } = await loadState();
@@ -69,6 +106,7 @@ async function showPage() {
   await checker.check(checker.todo().slice(0, AT_ONCE));
 }
 
+showWeek();
 const ready = await showLibraries();
 showPage();
 if (!onGoodreads && tab?.id) {

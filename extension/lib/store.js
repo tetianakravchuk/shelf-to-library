@@ -13,30 +13,38 @@ const KEEP_MS = 30 * 86400e3;
 export const lookupKey = (library, book) => `${LOOKUP}${libraryId(library)}:${book.id}`;
 export const printKey = (library, branch, book) => `${PRINT}${library.key}:${branch || '*'}:${book.id}`;
 
-/**
- * The libraries for a copy with nothing saved yet: the ones kept with the Chrome profile from an earlier install,
- * or else the ones that came with this copy. An emptied list stays empty.
- */
-async function firstLibraries() {
+// Copies from before 0.6 came with these three and kept them unsaved until the list was changed.
+const BEFORE_06 = [
+  { system: 'overdrive', key: 'cwmars', name: 'CW MARS', place: 'North Grafton, MA' },
+  { system: 'overdrive', key: 'bpl', name: 'Boston Public Library', place: 'Boston, MA' },
+  { system: 'overdrive', key: 'ocln', name: 'Old Colony Library Network', place: 'Braintree, MA' },
+];
+
+/** The list kept with the Chrome profile from an earlier install, if there is one. */
+async function syncedLibraries() {
   try {
     const { libraries, branch } = await chrome.storage.sync.get(['libraries', 'branch']);
     if (libraries?.length) return { libraries, branch: branch || '' };
   } catch { /* sync is off or full */ }
-  const response = await fetch(chrome.runtime.getURL('starting-libraries.json'));
-  return { libraries: await response.json(), branch: '' };
+  return null;
 }
 
 /** Loads everything, and turns data saved by versions before 0.2 into the family layout. */
 export async function loadState() {
   const saved = await chrome.storage.local.get({
-    libraries: null, holds: [], profiles: null, branch: '', alerts: true, auto: true, corner: true, active: 'all', user: '', shelf: 'to-read',
+    libraries: null, holds: [], profiles: null, branch: '', alerts: true, auto: true, corner: true, active: 'all', user: '', shelf: 'to-read', setup: '',
   });
+  // `setup` is "new" until the welcome page is done. Copies from before 0.6 have data but no such mark.
+  const isOld = !saved.setup && Boolean(saved.profiles || saved.libraries || saved.holds.length || saved.user);
   if (!saved.libraries) {
-    // Not saved here until the list is changed: the Chrome profile's own list may arrive a little later.
-    Object.assign(saved, await firstLibraries());
+    const synced = await syncedLibraries();
+    if (synced) Object.assign(saved, synced); // not saved here: the Chrome profile's own list may still change
+    else if (isOld && saved.profiles) await chrome.storage.local.set({ libraries: saved.libraries = BEFORE_06 });
+    else saved.libraries = [];
   }
+  if (!saved.setup) await chrome.storage.local.set({ setup: saved.setup = isOld ? 'done' : 'new' });
   const state = {
-    libraries: saved.libraries, branch: saved.branch, alerts: saved.alerts, auto: saved.auto, corner: saved.corner, active: saved.active,
+    libraries: saved.libraries, branch: saved.branch, alerts: saved.alerts, auto: saved.auto, corner: saved.corner, active: saved.active, setup: saved.setup,
     profiles: saved.profiles || [{ id: 'me', name: 'Me', source: 'goodreads', user: saved.user, shelf: saved.shelf || 'to-read', formats: FORMATS }],
   };
   if (!saved.profiles) state.active = 'me';

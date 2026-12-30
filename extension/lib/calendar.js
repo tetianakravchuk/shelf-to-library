@@ -12,12 +12,13 @@ const compact = (iso) => iso.replaceAll('-', '');
 
 const TITLES = { estimate: 'Library hold may be ready', pickup: 'Pick up or borrow by today', due: 'Due back today' };
 
-export const eventTitle = (hold) => `${TITLES[hold.kind]}: ${hold.title}${hold.person ? ` (${hold.person})` : ''}`;
+export const eventTitle = (hold) => `${hold.libby && hold.kind === 'due' ? 'Libby loan ends today' : TITLES[hold.kind]}: ${hold.title}${hold.person ? ` (${hold.person})` : ''}`;
 
 const details = (hold) => [
   hold.author ? `${hold.title} by ${hold.author}` : hold.title,
   [hold.format, hold.library].filter(Boolean).join(' at '),
   hold.kind !== 'estimate' ? '' : 'The date is an estimate. Check your library account for the real status.',
+  hold.libby && hold.kind === 'due' ? 'Libby takes the book back by itself. Renew it there before this day to keep reading.' : '',
   hold.url,
 ].filter(Boolean).join('\n');
 
@@ -68,4 +69,23 @@ export function icsFile(holds, now = new Date()) {
   }
   lines.push('END:VCALENDAR');
   return lines.map(fold).join('\r\n') + '\r\n';
+}
+
+/** What to do about a date, in a few words. Libby books go back by themselves, so nobody has to return them. */
+export const whatToDo = (hold) => hold.kind === 'due' ? (hold.libby ? 'Loan ends' : 'Take back') : hold.kind === 'pickup' ? (hold.libby ? 'Borrow in Libby by' : 'Pick up by') : 'May be ready';
+
+/** The coming seven days, and anything overdue. Past guesses and ended Libby loans need nothing, so they are left out. */
+export function thisWeek(holds, today = isoDate(new Date())) {
+  const last = addDays(today, 6);
+  return holds
+    .filter((h) => h.date <= last && (h.date >= today || (h.kind !== 'estimate' && !h.libby)))
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+export function dayName(iso, today = isoDate(new Date())) {
+  if (iso < today) return 'Overdue';
+  if (iso === today) return 'Today';
+  if (iso === addDays(today, 1)) return 'Tomorrow';
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
 }

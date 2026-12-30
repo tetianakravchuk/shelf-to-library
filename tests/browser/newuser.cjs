@@ -139,6 +139,12 @@ async function comingAndStores() {
   for (const u of ['https://www.barnesandnoble.com/', 'https://www.amazon.com/dp/2']) { const b = await x.open(u); await b.waitForTimeout(900); if (await b.locator(S).count()) ok(`stores: quiet on ${u}`, false); }
   ok('stores: other pages ask nothing', x.asked.length === n);
   await p.bringToFront(); await p.click('#settings summary'); ok('stores: switches show what is on', await p.locator('#stores input:checked').count() === 3);
+  // toddler topics
+  ok('toddler: hidden without CW MARS', await p.locator('#toddler:visible, [data-go="toddler"]:visible').count() === 0);
+  await x.sw.evaluate(() => chrome.storage.local.set({ libraries: [{ system: 'overdrive', key: 'cwmars', name: 'CW MARS', place: '' }] }));
+  await p.reload(); await p.waitForSelector('#toddler:visible');
+  const href = await p.getAttribute('#topics a', 'href'); ok('toddler: links for the branch shelf', /catalog\.cwmars\.org.*lookfor=trucks.*Picture\+Book.*Board\+Book.*Grafton/.test(href));
+  await p.screenshot({ path: '/tmp/e2e/shots/s-toddler.png', fullPage: true });
   await x.c.close();
 }
 

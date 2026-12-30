@@ -83,10 +83,23 @@
     <button id="edit-person">Edit person</button>
     <button id="open-picker" aria-expanded="false">What can we get today?</button>
     <button id="next-series">Next in series</button>
+    <button data-go="toddler">Toddler books</button>
     <button data-go="soon">Coming soon</button>
     <button data-go="dates">Due dates</button>
   </div>
   <p id="status" role="status"></p>
+
+  <section id="toddler" hidden>
+    <h2>Toddler books on the shelf</h2>
+    <div class="card">
+      <div id="topics" class="tags"></div>
+      <form id="topic-form">
+        <label for="topic">Something else</label>
+        <div class="inline"><input id="topic" autocomplete="off" maxlength="60" placeholder="Snow, the moon, new shoes"><button>Open</button></div>
+      </form>
+      <small id="toddler-note"></small>
+    </div>
+  </section>
 
   <section id="picker" class="card" hidden>
     <h2>What can we get today?</h2>

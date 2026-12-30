@@ -342,3 +342,11 @@ test('what a library lists by an author before release', async () => {
     assert.equal((await fetchUpcomingBy('Ada Finch', { system: 'overdrive', key: 'cwmars' }, '2026-12-30')).length, 1);
   } finally { globalThis.fetch = real; }
 });
+
+test('a toddler topic opens picture and board books on one branch shelf', async () => {
+  const { toddlerUrl } = await import('../extension/lib/libraries.js');
+  const url = new URL(toddlerUrl('potty training', { key: 'cwmars' }, 'Grafton Public Library'));
+  assert.equal(url.host, 'catalog.cwmars.org');
+  assert.equal(url.searchParams.get('lookfor'), 'potty training');
+  assert.deepEqual(url.searchParams.getAll('filter[]'), ['format:"Picture Book"', 'format:"Board Book"', 'available_at:"Grafton Public Library"']);
+});

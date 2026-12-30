@@ -1,5 +1,5 @@
 import { parseGoodreadsUser, fetchShelf, findOwnId, SignInNeeded } from './lib/goodreads.js';
-import { findLibraries, checkBook, lookUpBook, fetchSeries, libbySearchUrl, settleLibrary, hasPrintCatalog, PRINT_PARTNERS, printSearchUrl, HttpError } from './lib/libraries.js';
+import { findLibraries, checkBook, lookUpBook, fetchSeries, libbySearchUrl, settleLibrary, hasPrintCatalog, PRINT_PARTNERS, printSearchUrl, toddlerUrl, HttpError } from './lib/libraries.js';
 import { normalize, stripSeries } from './lib/match.js';
 import { combine, isFresh, PRINT_FRESH_MS, sortRows } from './lib/answers.js';
 import { addDays, dayName, googleCalendarUrl, icsFile, isoDate, whatToDo } from './lib/calendar.js';
@@ -697,6 +697,25 @@ function keep(rows) {
 
 for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => $(b.dataset.go).scrollIntoView({ behavior: 'smooth' });
 
+// Toddler books: links to one catalog page each. The extension does not read those pages.
+
+const TOPICS = { Trucks: 'trucks', Trains: 'trains', Animals: 'animals', Farm: 'farm', Dinosaurs: 'dinosaurs', Bedtime: 'bedtime', Colors: 'colors', Counting: 'counting', Feelings: 'feelings', Potty: 'potty training' };
+const HOME_BRANCH = 'Grafton Public Library'; // until a branch is saved in the settings
+const toddlerBranch = () => state.branch || HOME_BRANCH;
+
+function showToddler() {
+  const library = printLibrary();
+  $('toddler').hidden = document.querySelector('[data-go="toddler"]').hidden = !library;
+  if (!library) return;
+  $('topics').replaceChildren(...Object.entries(TOPICS).map(([name, words]) => link(toddlerUrl(words, library, toddlerBranch()), name)));
+  $('toddler-note').textContent = `Opens the ${library.name} catalog with picture and board books on the shelf at ${toddlerBranch()} now. If the page asks you to wait, try again in an hour.`;
+}
+$('topic-form').onsubmit = (event) => {
+  event.preventDefault();
+  const words = $('topic').value.trim();
+  if (words) chrome.tabs.create({ url: toddlerUrl(words, printLibrary(), toddlerBranch()) });
+};
+
 // Coming soon
 
 const soon = { data: null, authors: [], busy: false, message: '' };
@@ -860,7 +879,7 @@ $('branch-form').onsubmit = async (event) => {
   event.preventDefault();
   const branch = $('branch').value.trim();
   const say = (text) => { $('branch-status').textContent = text; };
-  const use = (value) => { state.branch = value; save({ branch: value }); showBooks(); };
+  const use = (value) => { state.branch = value; save({ branch: value }); showBooks(); showToddler(); };
   if (!branch) { use(''); return say('No branch: print is checked across the whole network.'); }
   say('Checking the name with the catalog…');
   try {
@@ -979,6 +998,7 @@ function render() {
   showWelcome();
   showPeople();
   showLibraries();
+  showToddler();
   showBooks();
   showHolds();
   showLibby();

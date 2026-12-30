@@ -108,6 +108,13 @@ export function printSearchUrl(book, library, branch) {
   return `${PRINT_CATALOGS[library.key]}/Union/Search?${params}`;
 }
 
+/** One catalog page with the picture and board books about a topic that are on a branch's shelf now. For the reader to open. */
+export function toddlerUrl(topic, library, branch) {
+  const params = new URLSearchParams({ view: 'list', searchIndex: 'Keyword', searchSource: 'local', lookfor: topic });
+  for (const filter of ['format:"Picture Book"', 'format:"Board Book"', `available_at:"${branch}"`]) params.append('filter[]', filter);
+  return `${PRINT_CATALOGS[library.key]}/Union/Search?${params}`;
+}
+
 /** Rough wait when the library gives none: everyone ahead of you keeps a copy for a full loan. */
 export const guessWait = (holds, copies) => Math.ceil(((holds || 0) + 1) / Math.max(copies || 1, 1)) * LOAN_DAYS;
 

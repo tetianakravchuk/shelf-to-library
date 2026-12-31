@@ -16,6 +16,7 @@ const typed = el('div', { role: 'status' });
 const week = el('section');
 const libraries = el('div');
 const page = el('div');
+const pages = el('nav', { ariaLabel: 'Pages', hidden: true });
 
 function openApp(settings) {
   const user = onGoodreads && !settings ? parseGoodreadsUser(tab.url) : null;
@@ -36,14 +37,16 @@ async function checkText() {
 
 root.append(
   el('style', { textContent: `${STYLE} header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; } header b { flex: 1; font-size: 16px; } h2 { font-size: 14px; margin: 12px 0 6px; }
-    section { border-bottom: 1px solid #dce1dd; margin-bottom: 12px; padding-bottom: 8px; } section:empty { display: none; } section h2 { margin-top: 0; }
-    .day { font-weight: 600; margin: 8px 0 2px; } .late { color: #a3261b; } .due { padding: 2px 0; } .who { display: inline-block; border: 1px solid #aebbb3; border-radius: 10px; padding: 0 8px; font-size: 12px; margin-left: 6px; }` }),
-  el('header', {}, el('b', { textContent: 'Shelf to Library' }), el('button', { textContent: 'Open my books', onclick: () => openApp() })),
-  week, libraries,
+    nav { display: flex; gap: 6px; margin-bottom: 12px; } nav button { flex: 1 1 auto; padding: 6px 4px; font-size: 13px; }
+    section { border-top: 1px solid #dce1dd; margin: 12px 0; padding-top: 12px; } section:empty { display: none; } section h2 { margin-top: 0; }
+    .day { font-weight: 600; margin: 8px 0 2px; }   .at { border-top: 1px solid #dce1dd; padding-top: 10px; margin-top: 12px; color: #5b6760; font-size: 13px; } .late { color: #a3261b; } .due { padding: 2px 0; } .who { display: inline-block; border: 1px solid #aebbb3; border-radius: 10px; padding: 0 8px; font-size: 12px; margin-left: 6px; }` }),
+  el('header', {}, el('b', { textContent: 'Shelf to Library' }), el('button', { className: 'main', textContent: 'Open my books', onclick: () => openApp() })),
+  pages,
   el('form', { onsubmit: (event) => { event.preventDefault(); checkText(); } }, text, el('button', { textContent: 'Check' })),
-  typed, page);
+  typed, week, page, libraries);
 
 const openPage = (url) => chrome.tabs.create({ url });
+const PAGES = { toddler: 'Toddler', soon: 'Coming soon', orders: 'On order', dates: 'Dates' };
 const openDates = () => openPage(chrome.runtime.getURL('app.html?dates=1'));
 
 /** What to pick up, borrow or take back in the next seven days, and for whom. */
@@ -78,8 +81,9 @@ async function showWeek() {
 
 async function showLibraries() {
   const { libraries: mine } = await loadState();
+  pages.hidden = !mine.length;
   libraries.replaceChildren(...(mine.length
-    ? [el('p', {}, `Checking at ${mine.map((l) => l.name).join(', ')} `, el('button', { textContent: 'Change', onclick: () => openApp(true) }))]
+    ? [el('p', { className: 'at' }, `Checking at ${mine.map((l) => l.name).join(', ')} `, el('button', { textContent: 'Change', onclick: () => openApp(true) }))]
     : [el('p', {}, el('b', { textContent: 'First, choose your library' })), chooser(async () => { await showLibraries(); showPage(); })]));
   return mine.length;
 }
@@ -108,6 +112,7 @@ async function showPage() {
   await checker.check(checker.todo().slice(0, AT_ONCE));
 }
 
+pages.append(...Object.entries(PAGES).map(([id, name]) => el('button', { textContent: name, onclick: () => openPage(chrome.runtime.getURL(`app.html#/${id}`)) })));
 showWeek();
 const ready = await showLibraries();
 showPage();

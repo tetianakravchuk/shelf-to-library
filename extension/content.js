@@ -147,7 +147,7 @@
       el('p', {}, el('button', { textContent: 'Hide until I reload', onclick: () => { hidden = true; drawCorner(); } })))]
       : [el('button', { className: 'main pill', ariaExpanded: 'false', onclick: () => toggle(true),
         textContent: !checker.libraries ? 'Choose my library' : checker.busy > 0 ? `Library: checking, ${now} available` : rest === total ? `Library: ${total} book${total === 1 ? '' : 's'} here`
-          : rest ? `Library: ${now} available, ${rest} not checked` : `Library: ${now} of ${total} available` })]));
+          : rest ? `Library: ${now} available so far` : `Library: ${now} of ${total} available` })]));
     if (open) root.querySelector('.panel').scrollTop = scroll;
   }
 

@@ -142,11 +142,11 @@ async function comingAndStores() {
   const n = x.asked.length;
   for (const u of ['https://www.barnesandnoble.com/', 'https://www.amazon.com/dp/2']) { const b = await x.open(u); await b.waitForTimeout(900); if (await b.locator(S).count()) ok(`stores: quiet on ${u}`, false); }
   ok('stores: other pages ask nothing', x.asked.length === n);
-  await p.bringToFront(); await p.click('#settings summary'); ok('stores: switches show what is on', await p.locator('#stores input:checked').count() === 3);
+  await p.bringToFront(); await p.click('#views [data-go=settings]');  ok('stores: switches show what is on', await p.locator('#stores input:checked').count() === 3);
   // toddler topics
-  ok('toddler: hidden without CW MARS', await p.locator('#toddler:visible, [data-go="toddler"]:visible').count() === 0);
+  ok('toddler: hidden without CW MARS', await p.locator('#views [data-go=toddler]:visible').count() === 0);
   await x.sw.evaluate(() => chrome.storage.local.set({ libraries: [{ system: 'overdrive', key: 'cwmars', name: 'CW MARS', place: '' }] }));
-  await p.reload(); await p.waitForSelector('#toddler:visible');
+  await p.reload(); await p.click('#views [data-go=toddler]'); await p.waitForSelector('#toddler:visible');
   const href = await p.getAttribute('#topics a', 'href'); ok('toddler: links for the branch shelf', /catalog\.cwmars\.org.*lookfor=trucks.*Picture\+Book.*Board\+Book.*Grafton/.test(href));
   await p.screenshot({ path: '/tmp/e2e/shots/s-toddler.png', fullPage: true });
   await x.c.close();
@@ -169,12 +169,12 @@ async function betterSoon() {
   const [d] = await Promise.all([p.waitForEvent('download'), p.click('#soon-ics')]); const ics = fs.readFileSync(await d.path(), 'utf8').replace(/\r\n /g, ''); ok('better: release dates file', (ics.match(/BEGIN:VEVENT/g) || []).length === 2 && /You marked your hold as placed/.test(ics) && !ics.includes('VALARM'));
   await p.screenshot({ path: '/tmp/e2e/shots/b-soon.png', fullPage: true });
   await p.click('text=Stop watching this series'); await shown(p, '#soon-ignored', /Marsh Lane/); ok('better: a series can be left out', !/Reeds/.test(await p.textContent('#soon-books')));
-  await p.click('#filters button:last-child'); const h = await p.locator('#books a[href*="hoopladigital"]').first().getAttribute('href'); ok('better: hoopla link', h === 'https://www.hoopladigital.com/search?q=Old+Oak+Park');
+  await p.click('#views [data-go=books]'); await p.click('#filters button:last-child'); const h = await p.locator('#books a[href*="hoopladigital"]').first().getAttribute('href'); ok('better: hoopla link', h === 'https://www.hoopladigital.com/search?q=Old+Oak+Park');
   // paused holds
   x.libby.cards = [{ cardId: '900' }]; x.libby.titles = [['5', 'Tall Grass'], ['6', 'Paper Boats']].map(([titleId, title]) => ({ titleId, title, format: 'ebook', creators: { Author: [{ name: 'Ada Finch' }] } }));
   x.libby.holds = [['5', 9, 1], ['6', 200, 2]].map(([titleId, days, estimatedPosition]) => ({ titleId, cardId: '900', websiteId: '1', isAvailable: false, suspendTime: now + days * DAY, holding: { estimatedWaitDays: 3, estimatedPosition } }));
   const l = await x.open('https://libbyapp.com/shelf'); await l.waitForTimeout(1500); await p.bringToFront(); await shown(p, '#pauses', /1 hold ends within two weeks[^]*Tall Grass.*ends.*1st in line, about 3 days once restarted.*Paper Boats.*2nd in line/); ok('better: paused holds by end date', true);
-  await p.locator('#paused-holds button', { hasText: 'Remind me' }).first().click(); await shown(p, '#holds', /Tall Grass.*reminder to restart/); ok('better: reminder is saved', (await x.store()).holds.length === 1);
+  await p.click('#views [data-go=dates]'); await p.locator('#paused-holds button', { hasText: 'Remind me' }).first().click(); await shown(p, '#holds', /Tall Grass.*reminder to restart/); ok('better: reminder is saved', (await x.store()).holds.length === 1);
   await p.screenshot({ path: '/tmp/e2e/shots/b-pauses.png', fullPage: true });
   await x.sw.evaluate(() => chrome.alarms.create('daily-check', { when: Date.now() + 100 })); await x.sw.evaluate(async () => { for (let i = 0; i < 40 && !('pauses' in await chrome.notifications.getAll()); i++) await new Promise((y) => setTimeout(y, 250)); });
   const told = await x.store(); ok('better: told once about the ending hold', told.pauseTold?.length >= 1 && await x.sw.evaluate(async () => 'pauses' in await chrome.notifications.getAll()));
@@ -193,7 +193,7 @@ async function onOrder() {
     profiles: [{ id: 'me', name: 'Me', source: 'list', formats: ['ebook'] }], 'books:me': { at: 1, books: [{ id: 'list-1', title: 'Old Oak', author: 'Lee Park', cover: '' }] } });
   const p = await x.open('app.html'); await p.waitForSelector('#everything:visible');
   await p.waitForTimeout(400); ok('order: nothing is asked before it is opened', !x.orderAsks && !x.bibAsked);
-  await p.click('#open-orders'); await shown(p, '#orders-status', /2 ebooks and audiobooks. 25 of 30 print books at Boston.*For CW MARS print, use the links above/);
+  await p.click('#open-orders'); await shown(p, '#orders-status', /2 ebooks and audiobooks. 25 of 30 print books at Boston.*For CW MARS print, use the buttons above/);
   const first = (n) => p.locator('#orders-books > li').nth(n).textContent();
   ok('order: shortest line first, one row per book', /Boats 7/.test(await first(0)) && /Loud Rivers/.test(await first(1)) && /Quiet Rivers.*Boston.*CW MARS/.test(await p.textContent('#orders-books')) && await p.locator('#orders-books > li').count() === 26);
   ok('order: a book without holds yet stands last', /Boats 5.*no holds yet/.test(await p.locator('#orders-books > li').last().textContent()));
@@ -207,14 +207,21 @@ async function onOrder() {
   const links = () => p.locator('#orders-catalog-links a').evaluateAll((all) => all.map((a) => decodeURIComponent(a.href).replace(/\+/g, ' ')));
   ok('order: CW MARS lists, for the branch and for all', (await links()).length === 2 && /owning_location:"Grafton Public Library"/.test((await links())[0]) && !/owning/.test((await links())[1]));
   await p.selectOption('#orders-library', { label: 'CW MARS' }); await shown(p, '#orders-status', /^2 ebooks and audiobooks. For CW MARS/); ok('order: CW MARS alone', !/Boston/.test(await p.textContent('#orders-books')) && await p.locator('#orders-books > li').count() === 2);
-  await p.selectOption('#orders-who', 'little'); await shown(p, '#orders-status', /^For CW MARS print, use the links above. Libby does not mark/); ok('order: says why the list is empty', /Picture books at all/.test(await p.textContent('#orders-catalog')) && /Juvenile Picture Books/.test((await links())[1]));
+  await p.selectOption('#orders-who', 'little'); await shown(p, '#orders-status', /^For CW MARS print, use the buttons above. Libby does not mark/); ok('order: says why the list is empty', /Picture books at all/.test(await p.textContent('#orders-catalog')) && /Juvenile Picture Books/.test((await links())[1]));
   await p.screenshot({ path: '/tmp/e2e/shots/o-cwmars.png' });
   await p.selectOption('#orders-library', { label: 'Boston' }); await shown(p, '#orders-status', /^25 of 30 print books at Boston/); ok('order: Boston alone', await p.isHidden('#orders-catalog') && !/CW MARS/.test(await p.textContent('#orders-status')));
   await p.selectOption('#orders-format', 'ebook'); await shown(p, '#orders-status', /^Nothing on order matches/);
   await p.selectOption('#orders-library', ''); await p.selectOption('#orders-format', ''); await p.selectOption('#orders-who', '');
+  // pages: menu, Back, reload, remembered choices, setup card
+  const at = () => p.locator('#views [aria-current]').textContent(); const only = () => p.locator('[data-view]:visible').count();
+  await p.selectOption('#orders-library', { label: 'Boston' }); await p.click('#views [data-go=settings]'); await p.waitForSelector('#settings:visible'); ok('pages: one at a time', await at() === 'Settings' && await only() === 1);
+  await p.goBack(); await p.waitForSelector('#orders:visible'); ok('pages: Back works', await at() === 'On order');
+  await p.reload(); await shown(p, '#orders-status', /print books at Boston/); ok('pages: reload stays, the library choice is remembered', await at() === 'On order' && await p.isHidden('#orders-catalog'));
+  await p.selectOption('#orders-library', ''); await p.click('#views [data-go=books]'); await p.waitForSelector('#helpers li:visible'); const n = await p.locator('#helpers li').count();
+  await p.locator('#helpers button', { hasText: 'No thanks' }).first().click(); await p.waitForTimeout(200); await p.reload(); await p.waitForTimeout(500); ok('pages: setup card, a no is kept', await p.locator('#helpers li').count() === n - 1);
   // ask to buy
   await x.c.grantPermissions(['clipboard-read', 'clipboard-write']);
-  await p.click('#close-orders'); await p.click('#check'); await shown(p, '#status', /^Checked 1 book/); await p.locator('#filters button', { hasText: 'All' }).click();
+  await p.click('#views [data-go=books]');  await p.click('#check'); await shown(p, '#status', /^Checked 1 book/); await p.locator('#filters button', { hasText: 'All' }).click();
   await p.click('#books button:has-text("Ask my library")'); const [form] = await Promise.all([x.c.waitForEvent('page'), p.click('text=Grafton’s suggestion form')]); await form.waitForLoadState();
   await p.bringToFront(); await shown(p, '#books', /Copied: Old Oak by Lee Park/); ok('buy: form opens, title and author copied', form.url().startsWith('https://docs.google.com/forms/') && await p.evaluate(() => navigator.clipboard.readText()) === 'Old Oak by Lee Park');
   await p.screenshot({ path: '/tmp/e2e/shots/o-buy.png' });

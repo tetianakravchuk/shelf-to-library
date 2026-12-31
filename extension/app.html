@@ -8,9 +8,24 @@
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
+<header id="top" hidden>
+  <div class="wrap">
+    <h1>Shelf to Library</h1>
+  <form id="quick-form">
+          <div class="inline"><input id="quick" aria-label="Check any book" autocomplete="off" maxlength="200" placeholder="Check any book: Wonder by R.J. Palacio"><button>Check</button></div>
+    </form>
+    <nav id="views" aria-label="Pages">
+      <a href="#/books" data-go="books">My books</a>
+      <a href="#/toddler" data-go="toddler">Toddler</a>
+      <a href="#/soon" data-go="soon">Coming soon</a>
+      <a href="#/orders" data-go="orders" id="open-orders">On order</a>
+      <a href="#/dates" data-go="dates">Holds and dates</a>
+      <a href="#/settings" data-go="settings">Settings</a>
+    </nav>
+  </div>
+</header>
 <main>
-  <h1>Shelf to Library</h1>
-
+  <h1 id="welcome-title">Shelf to Library</h1>
   <section id="welcome" hidden>
     <p>See which of your family’s books the library has, and when they are due.</p>
     <div class="card">
@@ -40,16 +55,23 @@
   </section>
 
   <div id="everything" hidden>
+  <p id="status" role="status"></p>
+  <ul id="quick-result" class="books"></ul>
+
+  <div data-view="books">
+  <section id="helpers" class="card" hidden></section>
 
   <section id="news" class="card" hidden></section>
 
-  <form id="quick-form">
-    <label for="quick">Check any book</label>
-    <div class="inline"><input id="quick" autocomplete="off" maxlength="200" placeholder="Wonder by R.J. Palacio"><button>Check</button></div>
-  </form>
-  <ul id="quick-result" class="books"></ul>
-
-  <nav id="people" aria-label="People"></nav>
+  <div class="bar">
+    <nav id="people" aria-label="People"></nav>
+    <div class="actions" id="main-actions">
+      <button class="primary" id="check">Check books</button>
+      <button id="open-picker" aria-expanded="false">What can we get today?</button>
+      <button id="next-series">Next in series</button>
+      <button id="edit-person" class="quiet">Edit person</button>
+    </div>
+  </div>
 
   <section id="person" class="card" hidden>
     <form id="person-form">
@@ -78,30 +100,6 @@
     </form>
   </section>
 
-  <div class="actions" id="main-actions">
-    <button class="primary" id="check">Check books</button>
-    <button id="edit-person">Edit person</button>
-    <button id="open-picker" aria-expanded="false">What can we get today?</button>
-    <button id="next-series">Next in series</button>
-    <button data-go="toddler">Toddler books</button>
-    <button data-go="soon">Coming soon</button>
-    <button id="open-orders" aria-expanded="false">On order</button>
-    <button data-go="dates">Due dates</button>
-  </div>
-  <p id="status" role="status"></p>
-
-  <section id="toddler" hidden>
-    <h2>Toddler books on the shelf</h2>
-    <div class="card">
-      <div id="topics" class="tags"></div>
-      <form id="topic-form">
-        <label for="topic">Something else</label>
-        <div class="inline"><input id="topic" autocomplete="off" maxlength="60" placeholder="Snow, the moon, new shoes"><button>Open</button></div>
-      </form>
-      <small id="toddler-note"></small>
-    </div>
-  </section>
-
   <section id="picker" class="card" hidden>
     <h2>What can we get today?</h2>
     <div class="fields">
@@ -112,29 +110,6 @@
     </div>
     <div class="actions"><button id="pick" class="primary">Pick 5</button></div>
     <ul id="picks" class="books"></ul>
-  </section>
-
-  <section id="orders" hidden>
-    <div class="heading"><h2>On order at my libraries</h2><button id="close-orders">Close</button></div>
-    <form id="orders-form" class="card">
-      <div class="fields">
-        <div><label for="orders-library">Library</label><select id="orders-library"></select></div>
-        <div><label for="orders-who">For</label><select id="orders-who"><option value="">Everyone</option><option value="little">Toddler: picture and board books</option><option value="kids">All children’s books</option><option value="teens">Teens</option><option value="adults">Adults</option></select></div>
-        <div><label for="orders-format">Format</label><select id="orders-format"><option value="">Any format</option><option value="print">Print</option><option value="ebook">Ebook</option><option value="audiobook">Audiobook</option></select></div>
-        <div><label for="orders-sort">First</label><select id="orders-sort"><option value="line">Shortest line</option><option value="date">Soonest release</option></select></div>
-      </div>
-      <label class="check"><input type="checkbox" id="orders-week"> New this week: only what was added in the last 7 days</label>
-      <label for="orders-text">Title or author</label>
-      <div class="inline"><input id="orders-text" type="search" autocomplete="off" maxlength="100"><button>Search</button></div>
-    </form>
-    <div id="orders-catalog" class="card" hidden>
-      <strong id="orders-catalog-title"></strong>
-      <div class="actions" id="orders-catalog-links"></div>
-      <small id="orders-catalog-note"></small>
-    </div>
-    <p id="orders-status" role="status"></p>
-    <ul id="orders-books" class="books"></ul>
-    <div class="actions" id="orders-more"></div>
   </section>
 
   <section id="series-section" hidden>
@@ -153,9 +128,32 @@
     <div class="actions" id="print-actions"></div>
     <ul id="books" class="books"></ul>
   </section>
+  </div>
 
+  <div data-view="toddler">
+  <section id="toddler">
+    <div class="heading"><h2>Toddler books</h2></div>
+    <div class="card">
+      <h3 id="toddler-title">On the shelf now</h3>
+      <div id="topics" class="tags"></div>
+      <form id="topic-form">
+        <label for="topic">Something else</label>
+        <div class="inline"><input id="topic" autocomplete="off" maxlength="60" placeholder="Snow, the moon, new shoes"><button>Open</button></div>
+      </form>
+      <small id="toddler-note"></small>
+    </div>
+    <div class="card">
+      <h3>Not there yet: be first in line</h3>
+      <div class="actions" id="toddler-orders"></div>
+      <small>New picture books the libraries have ordered. The CW MARS list opens in its catalog.</small>
+    </div>
+  </section>
+  </div>
+
+  <div data-view="soon">
   <section id="soon">
     <div class="heading"><h2>Coming soon</h2><div class="actions"><button id="soon-ics" hidden>Release dates for my calendar (.ics)</button><button id="check-soon">Look now</button></div></div>
+    <p class="lead">New books by authors you follow, from your shelf, and the next in series you are reading.</p>
     <div class="card">
       <form id="author-form">
         <label for="author">Authors you never want to miss</label>
@@ -168,7 +166,36 @@
     </div>
     <ul id="soon-books" class="books"></ul>
   </section>
+  </div>
 
+  <div data-view="orders">
+  <section id="orders">
+    <div class="heading"><h2>On order at my libraries</h2></div>
+    <p class="lead">Books your libraries have bought that are not there yet. Place a hold early to be near the front of the line.</p>
+    <form id="orders-form" class="card">
+      <div class="fields">
+        <div><label for="orders-library">Library</label><select id="orders-library"></select></div>
+        <div><label for="orders-who">For</label><select id="orders-who"><option value="">Everyone</option><option value="little">Toddler books</option><option value="kids">All children’s books</option><option value="teens">Teens</option><option value="adults">Adults</option></select></div>
+        <div><label for="orders-format">Format</label><select id="orders-format"><option value="">Any format</option><option value="print">Print</option><option value="ebook">Ebook</option><option value="audiobook">Audiobook</option></select></div>
+        <div><label for="orders-sort">Sort by</label><select id="orders-sort"><option value="line">Shortest line</option><option value="date">Soonest release</option></select></div>
+      </div>
+      <div class="search">
+        <div class="inline"><input id="orders-text" type="search" autocomplete="off" maxlength="100" aria-label="Title or author" placeholder="Title or author"><button>Search</button></div>
+        <label class="check"><input type="checkbox" id="orders-week"> Only added in the last 7 days</label>
+      </div>
+    </form>
+    <div id="orders-catalog" class="card" hidden>
+      <strong id="orders-catalog-title"></strong>
+      <div class="actions" id="orders-catalog-links"></div>
+      <small id="orders-catalog-note"></small>
+    </div>
+    <p id="orders-status" role="status"></p>
+    <ul id="orders-books" class="books"></ul>
+    <div class="actions" id="orders-more"></div>
+  </section>
+  </div>
+
+  <div data-view="dates">
   <section id="dates">
     <div class="heading"><h2>Holds and due dates</h2><button id="ics">Download all for any calendar (.ics)</button></div>
     <div id="libby" class="card"></div>
@@ -189,41 +216,49 @@
       </form>
     </details>
   </section>
+  </div>
 
-  <details id="settings">
-    <summary>Libraries, branch and alerts</summary>
+  <div data-view="settings">
+  <section id="settings">
+    <div class="heading"><h2>Settings</h2></div>
     <div class="setup">
       <div class="card">
-        <h2>Libraries</h2>
+        <h3>Libraries</h3>
         <ul id="libraries"></ul>
         <form id="library-form">
-          <label for="library">Town, ZIP code or library name, or a Libby or BiblioCommons link</label>
+          <label for="library">Add a library: town, ZIP code, name, or a Libby or BiblioCommons link</label>
           <div class="inline"><input id="library" autocomplete="off" placeholder="Brooklyn Public Library"><button>Find</button></div>
         </form>
         <ul id="matches"></ul>
       </div>
+      <div class="card" id="branch-box">
+        <h3>Your branch</h3>
+        <form id="branch-form">
+          <label for="branch">Print books are checked on this branch’s shelf</label>
+          <div class="inline"><input id="branch" list="branches" autocomplete="off" placeholder="Start typing your town"><button>Save</button></div>
+          <datalist id="branches"></datalist>
+        </form>
+        <small id="branch-status" role="status"></small>
+      </div>
+      <div class="card" id="store-box">
+        <h3>Library answers on bookstore pages</h3>
+        <div id="stores"></div>
+        <small>Tick a store and Chrome asks you to allow it. Only the book on the page you open is looked up.</small>
+      </div>
       <div class="card">
-        <div id="branch-box">
-          <h2>Your branch</h2>
-          <form id="branch-form">
-            <label for="branch">Print books are checked on this branch’s shelf</label>
-            <div class="inline"><input id="branch" list="branches" autocomplete="off" placeholder="Start typing your town"><button>Save</button></div>
-            <datalist id="branches"></datalist>
-          </form>
-          <small id="branch-status" role="status"></small>
-        </div>
-        <h2 class="gap">Alerts</h2>
-        <label class="check"><input type="checkbox" id="alerts"> Once a day while Chrome is open, tell me when a waitlisted book becomes available</label>
-        <button id="check-alerts">Check now</button>
-        <h2 class="gap">On Goodreads</h2>
+        <h3>On Goodreads</h3>
         <label class="check"><input type="checkbox" id="auto"> Check the books I see at my libraries. When off, a button does it</label>
         <label class="check"><input type="checkbox" id="corner"> Show the library button in the corner of the page</label>
-        <h2 class="gap">On bookstore pages</h2>
-        <div id="stores"></div>
-        <small>Chrome asks for each store. Only the book on the page you open is looked up.</small>
+      </div>
+      <div class="card">
+        <h3>Alerts</h3>
+        <label class="check"><input type="checkbox" id="alerts"> Once a day while Chrome is open, tell me when a waitlisted book becomes available</label>
+        <div class="actions"><button id="check-alerts">Check now</button></div>
       </div>
     </div>
-  </details>
+  </section>
+  </div>
+
   </div>
 </main>
 <script src="ui.js"></script>

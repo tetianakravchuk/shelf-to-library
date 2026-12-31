@@ -2,7 +2,7 @@ import { parseGoodreadsUser, fetchShelf, findOwnId, SignInNeeded } from './lib/g
 import { findLibraries, checkBook, lookUpBook, fetchSeries, libbySearchUrl, settleLibrary, hasPrintCatalog, PRINT_PARTNERS, printSearchUrl, toddlerUrl, catalogOrdersUrl, HttpError } from './lib/libraries.js';
 import { normalize, stripSeries } from './lib/match.js';
 import { combine, isFresh, PRINT_FRESH_MS, sortRows } from './lib/answers.js';
-import { addDays, dayName, googleCalendarUrl, icsFile, isoDate, whatToDo } from './lib/calendar.js';
+import { addDays, dayName, googleCalendarUrl, icsFile, isoDate, thisWeek, whatToDo } from './lib/calendar.js';
 import { endingPauses, FAMILY, guessPerson, LIBBY_ACCESS, LIBBY_SHELF, newItems, resumeId, resumeReminder, skipKey } from './lib/libby.js';
 import { furthestRead, listText, parseList } from './lib/lists.js';
 import { atCatalogPace, BATCH, branchExists, CatalogRefused, checkPrint, PACE_MS } from './lib/print.js';
@@ -38,10 +38,39 @@ function status(text, isError = false) {
   $('status').className = isError ? 'error' : '';
 }
 
+// Pages. The address keeps the page, so that Back, reload and links from the popup work.
+
+const VIEWS = { books: 'My books', toddler: 'Toddler', soon: 'Coming soon', orders: 'On order', dates: 'Holds and dates', settings: 'Settings' };
+const viewNow = () => Object.keys(VIEWS).find((v) => location.hash === `#/${v}`) || 'books';
+
+function showView() {
+  const view = viewNow();
+  for (const box of document.querySelectorAll('[data-view]')) box.hidden = box.dataset.view !== view;
+  for (const a of document.querySelectorAll('#views a')) if (a.dataset.go === view) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  document.title = `${VIEWS[view]}, Shelf to Library`;
+  scrollTo(0, 0);
+  if (view === 'orders') openOrders();
+}
+addEventListener('hashchange', () => {
+  if (!$('check').disabled && !state.printing) status('');
+  showView();
+});
+function go(view) {
+  if (viewNow() !== view) history.pushState(null, '', `#/${view}`);
+  showView();
+}
+
+/** A small number beside a page's name: something there is new or due. */
+function badge(view, n, meaning) {
+  const a = document.querySelector(`#views [data-go="${view}"]`);
+  a.replaceChildren(VIEWS[view], ...(n ? [' ', el('span', { className: 'count', textContent: n, title: `${n} ${meaning}`, ariaLabel: `${n} ${meaning}` })] : []));
+}
+
 // People
 
 const everyone = () => state.active === 'all';
 const person = (id = state.active) => state.profiles.find((p) => p.id === id);
+const whose = (p) => p.name === 'Me' ? 'My' : `${p.name}’s`;
 const activePeople = () => everyone() ? state.profiles : [person()];
 const saveProfiles = () => save({ profiles: state.profiles.filter((p) => !p.guest) });
 
@@ -60,9 +89,11 @@ function showPeople() {
   const tab = (id, label) => el('button', { textContent: label, ariaPressed: String(state.active === id && state.editing !== 'new'), onclick: () => activate(id) });
   $('people').replaceChildren(
     ...(state.profiles.length > 1 ? [tab('all', 'Everyone')] : []),
-    ...state.profiles.map((p) => tab(p.id, p.name)),
-    el('button', { textContent: '+ Add person', onclick: () => editPerson('new') }));
+    ...(state.profiles.length > 1 ? state.profiles.map((p) => tab(p.id, p.name)) : []),
+    el('button', { className: 'quiet', textContent: '+ Add person', onclick: () => editPerson('new') }));
+  $('people').classList.toggle('one', state.profiles.length < 2);
   $('edit-person').hidden = everyone();
+  $('edit-person').textContent = everyone() || person().name === 'Me' ? 'Edit my list' : `Edit ${person().name}`;
   $('check').textContent = everyone() ? 'Check everyone’s books' : 'Check books';
   $('next-series').hidden = everyone() || person().source !== 'goodreads' || !state.libraries.some((l) => l.system === 'overdrive');
   $('loan-person').replaceChildren(...state.profiles.filter((p) => !p.guest).map((p) => el('option', { value: p.id, textContent: p.name })));
@@ -141,15 +172,15 @@ $('check').onclick = () => checkPeople(activePeople());
 
 async function checkPeople(people) {
   if (!state.libraries.length) {
-    $('settings').open = true;
-    return status('Add at least one library first, under “Libraries, branch and alerts”.', true);
+    go('settings');
+    return status('Add at least one library first.', true);
   }
   const run = ++state.run;
   $('check').disabled = true;
   try {
     for (const p of people) {
       if (p.source !== 'goodreads') continue;
-      status(`Reading ${p.name}’s “${p.shelf}” shelf…`);
+      status(`Reading ${whose(p).replace('My', 'my')} “${p.shelf}” shelf…`);
       const user = parseGoodreadsUser(p.user) || await findOwnId();
       const books = new Map();
       for (const shelf of p.shelf.split(',').map((name) => name.trim()).filter(Boolean)) {
@@ -261,7 +292,7 @@ function showPrintActions(rows) {
     ? [el('button', { textContent: 'Stop print check', onclick: () => { state.printRun++; state.printing = false; status('Print check stopped. Finished books are saved.'); showBooks(); } })]
     : todo.length
       ? [el('button', { textContent: `Check print for ${todo.length > BATCH ? `the next ${BATCH} of ${todo.length} books` : plural(todo.length, 'book')} (about ${duration(Math.min(todo.length, BATCH) * PACE_MS)})`, onclick: () => checkPrintFor(todo.slice(0, BATCH)) }),
-        el('small', { textContent: state.branch ? `On the shelf at ${state.branch}` : 'Choose your branch in the settings below to check its shelf' })]
+        el('small', { textContent: state.branch ? `On the shelf at ${state.branch}` : 'Choose your branch in Settings to check its shelf' })]
       : []);
 }
 
@@ -295,7 +326,7 @@ function showBooks() {
   const rows = rowsFor(activePeople(), choice);
   $('books-section').hidden = !rows.length;
   const count = (f) => f === 'all' ? rows.length : rows.filter((r) => r.kind === f).length;
-  $('books-title').textContent = everyone() ? 'Everyone’s books' : `${person().name}’s books`;
+  $('books-title').textContent = everyone() ? 'Everyone’s books' : `${whose(person())} books`;
   $('filters').replaceChildren(...Object.entries(FILTERS)
     .filter(([f]) => f !== 'unchecked' || count(f) || state.filter === f)
     .map(([f, label]) => el('button', {
@@ -317,6 +348,9 @@ $('only-format').onchange = $('only-library').onchange = () => showBooks();
 $('sort').onchange = () => { state.order = $('sort').value; showBooks(); };
 $('find').oninput = () => { state.find = $('find').value; showBooks(); };
 
+/** The one thing to do in a line, drawn as a button. */
+const action = (href, text) => Object.assign(link(href, text), { className: 'act' });
+
 function noteFor(e) {
   const length = e.minutes ? `${Math.floor(e.minutes / 60)} h ${e.minutes % 60} min` : '';
   return [e.as && `found as “${e.as}”`, !e.available && stlUi.waitText(e), !e.available && e.waitIsGuess && 'rough guess', stlUi.stock(e), length].filter(Boolean).join(', ');
@@ -326,8 +360,8 @@ function editionLine(book, e, owner) {
   return el('div', { className: 'edition' },
     el('span', { className: `pill ${e.available ? 'yes' : 'wait'}`, textContent: `${e.format}: ${e.available ? 'available' : 'waitlist'}` }),
     el('span', {}, e.library.name, noteFor(e) ? el('small', { textContent: noteFor(e) }) : null),
-    link(e.url, (e.format === 'print' ? 'Open library catalog' : e.available ? 'Borrow' : 'Place hold') + (e.library.system === 'overdrive' && e.format !== 'print' ? ' in Libby' : '')),
-    e.available ? null : dateButton(book, e, owner, 'estimate'));
+    el('span', { className: 'do' }, e.available ? null : dateButton(book, e, owner, 'estimate'),
+      action(e.url, (e.format === 'print' ? 'Open library catalog' : e.available ? 'Borrow' : 'Place hold') + (e.library.system === 'overdrive' && e.format !== 'print' ? ' in Libby' : ''))));
 }
 
 function printLine(row) {
@@ -345,9 +379,9 @@ function printLine(row) {
   return el('div', { className: 'edition' },
     el('span', { className: `pill ${look}`, textContent: label }),
     el('span', {}, place, note ? el('small', { textContent: note }) : null),
-    link(url, 'Open library catalog'),
-    print ? null : el('button', { textContent: 'Check print', disabled: state.printing, ariaLabel: `Check print for ${book.title}`, onclick: () => checkPrintFor([book]) }),
-    dateButton(book, edition, row.people[0], onShelf ? 'due' : 'estimate'));
+    el('span', { className: 'do' }, dateButton(book, edition, row.people[0], onShelf ? 'due' : 'estimate'),
+      print ? null : el('button', { className: 'quiet', textContent: 'Check print', disabled: state.printing, ariaLabel: `Check print for ${book.title}`, onclick: () => checkPrintFor([book]) }),
+      action(url, 'Open library catalog')));
 }
 
 const libbySearches = (book) => state.libraries.filter((l) => l.system === 'overdrive').map((l) => ({ name: l.name, url: libbySearchUrl(l.key, book) }));
@@ -367,9 +401,7 @@ function bookRow(row) {
     el('small', { textContent: book.author }),
     editions.map((e) => editionLine(book, e, people[0])), print,
     note ? el('small', { textContent: note }) : null,
-    kind === 'missing' ? stlUi.askToBuy(book, libbySearches(book)) : null,
-    el('div', {}, el('small', {}, stlUi.hoopla(book))),
-    inSeries ? seriesBox(book, inSeries) : null));
+    el('div', { className: 'foot' }, kind === 'missing' ? stlUi.askToBuy(book, libbySearches(book)) : null, inSeries ? seriesBox(book, inSeries) : null, stlUi.hoopla(book))));
 }
 
 // Quick check: any title, typed here or highlighted on another website
@@ -380,7 +412,7 @@ async function quickCheck(text) {
   const [book] = parseList(text);
   if (!book) return;
   $('quick').value = text;
-  if (!state.libraries.length) return status('Add your library first. Then check this book again.', true);
+  if (!state.libraries.length) { go('settings'); return status('Add your library first. Then check this book again.', true); }
   quick = null;
   $('quick-result').replaceChildren(el('li', {}, el('div', { className: 'blank' }), el('p', { textContent: 'Checking…' })));
   let failed = 0;
@@ -427,8 +459,8 @@ function volumeLines(volumes, library, owner) {
 function seriesBox(book, edition) {
   const open = state.openSeries[book.id];
   const label = `${edition.series.name}${edition.series.order ? `, book ${edition.series.order}` : ''}`;
-  return el('div', {},
-    el('div', { className: 'edition' }, el('small', { textContent: label }),
+  return el('div', { className: open ? 'wide' : '' },
+    el('div', { className: 'name' }, el('small', { textContent: label }),
       el('button', {
         textContent: open ? 'Hide series' : 'Show series', ariaExpanded: String(Boolean(open)),
         onclick: async () => {
@@ -451,7 +483,7 @@ $('next-series').onclick = async () => {
   const library = state.libraries.find((l) => l.system === 'overdrive');
   $('next-series').disabled = true;
   try {
-    status(`Reading ${p.name}’s “read” shelf…`);
+    status(`Reading ${whose(p).replace('My', 'my')} “read” shelf…`);
     const read = await fetchShelf(parseGoodreadsUser(p.user) || await findOwnId(), 'read');
     const started = furthestRead(read);
     const todo = started.slice(0, MAX_SERIES);
@@ -536,6 +568,7 @@ function dateButton(book, e, owner, kind) {
   const id = holdId(book, e);
   const tracked = state.holds.some((h) => h.id === id || (h.titleId && e.url.endsWith(`/page-1/${h.titleId}`)));
   return el('button', {
+    className: 'quiet',
     textContent: tracked ? 'In my dates' : kind === 'due' ? 'Add due date' : 'Add hold date', disabled: tracked,
     ariaLabel: `${kind === 'due' ? 'Add due date' : 'Add hold date'} for ${book.title} (${e.format})`,
     onclick: () => {
@@ -553,8 +586,9 @@ function dateButton(book, e, owner, kind) {
 const forCalendar = (hold) => ({ ...hold, person: state.profiles.length > 1 ? person(hold.profile)?.name : '' });
 
 function showHolds() {
-  const holds = state.holds.filter((h) => everyone() || person().guest || h.profile === state.active).sort((a, b) => a.date.localeCompare(b.date));
+  const holds = [...state.holds].sort((a, b) => a.date.localeCompare(b.date));
   $('ics').hidden = !holds.length;
+  badge('dates', thisWeek(state.holds).length, 'due this week');
   const today = isoDate(new Date());
   $('holds').replaceChildren(...holds.map((hold) => {
     const update = (change) => setHolds(state.holds.map((h) => h.id === hold.id ? { ...h, ...change } : h));
@@ -570,7 +604,7 @@ function showHolds() {
     const moved = hold.was ? `was ${dayName(hold.was, '')}, changed in Libby: add it to your calendar again` : '';
     return el('li', {},
       el('div', {}, hold.url ? link(hold.url, hold.title) : el('span', { textContent: hold.title }),
-        everyone() ? el('span', { className: 'who', textContent: person(hold.profile)?.name || 'Family' }) : null,
+        state.profiles.length > 1 ? el('span', { className: 'who', textContent: person(hold.profile)?.name || 'Family' }) : null,
         el('small', { className: late === 'overdue' ? 'error' : '', textContent: [hold.format, hold.library, hold.kind === 'resume' && `reminder to restart this hold${hold.ends ? `, which ends ${longDate(hold.ends)}` : ''}`, late, moved].filter(Boolean).join(', ') })),
       el('div', { className: 'controls' }, kind, date,
         googleLink(hold),
@@ -579,7 +613,7 @@ function showHolds() {
           onclick: () => { if (hold.libby) skip([hold]); setHolds(state.holds.filter((h) => h.id !== hold.id)); showBooks(); showLibby(); },
         })));
   }));
-  if (!holds.length) $('holds').append(el('p', { textContent: 'No dates yet. Add one from a book above, or type one in below.' }));
+  if (!holds.length) $('holds').append(el('p', { textContent: 'No dates yet. Add one from a book in My books, or type one in below.' }));
 }
 
 $('loan-form').onsubmit = (event) => {
@@ -601,7 +635,7 @@ function download(holds) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   sent(holds);
 }
-$('ics').onclick = () => download(state.holds.filter((h) => everyone() || person().guest || h.profile === state.active));
+$('ics').onclick = () => download(state.holds);
 
 // Dates from Libby
 
@@ -625,6 +659,7 @@ async function turnOnLibby() {
   await chrome.runtime.sendMessage({ type: 'watch-pages' });
   await loadLibby();
   showLibby();
+  showHelpers();
   openLibby();
 }
 
@@ -634,6 +669,7 @@ async function turnOffLibby() {
   await chrome.storage.local.remove(['libby', 'libbySkipped', 'cardPeople']);
   await loadLibby();
   showLibby();
+  showHelpers();
   status('Libby is no longer read. Your saved dates stay.');
 }
 
@@ -732,8 +768,6 @@ function keep(rows) {
   showBooks();
 }
 
-for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => $(b.dataset.go).scrollIntoView({ behavior: 'smooth' });
-
 // Toddler books: links to one catalog page each. The extension does not read those pages.
 
 const TOPICS = { Trucks: 'trucks', Trains: 'trains', Animals: 'animals', Farm: 'farm', Dinosaurs: 'dinosaurs', Bedtime: 'bedtime', Colors: 'colors', Counting: 'counting', Feelings: 'feelings', Potty: 'potty training' };
@@ -742,10 +776,18 @@ const toddlerBranch = () => state.branch || HOME_BRANCH;
 
 function showToddler() {
   const library = printLibrary();
-  $('toddler').hidden = document.querySelector('[data-go="toddler"]').hidden = !library;
-  if (!library) return;
+  document.querySelector('[data-go="toddler"]').hidden = !library;
+  if (!library) { if (viewNow() === 'toddler') go('books'); return; }
+  $('toddler-title').textContent = `On the shelf now at ${toddlerBranch()}`;
+  $('toddler-orders').replaceChildren(action(catalogOrdersUrl(library, { who: 'little' }), `Picture books on order at ${library.name}`),
+    ...(state.libraries.some(orderCatalog) ? [el('button', { textContent: `Toddler books on order at ${state.libraries.find(orderCatalog).name}`, onclick: () => {
+      fillOrderLibraries();
+      $('orders-library').value = libraryId(state.libraries.find(orderCatalog)); $('orders-who').value = 'little'; $('orders-format').value = '';
+      orders.shown = false;
+      go('orders');
+    } })] : []));
   $('topics').replaceChildren(...Object.entries(TOPICS).map(([name, words]) => link(toddlerUrl(words, library, toddlerBranch()), name)));
-  $('toddler-note').textContent = `Opens the ${library.name} catalog with picture and board books on the shelf at ${toddlerBranch()} now. If the page asks you to wait, try again in an hour.`;
+  $('toddler-note').textContent = `Each button opens the ${library.name} catalog. If the page asks you to wait, try again in an hour.`;
 }
 $('topic-form').onsubmit = (event) => {
   event.preventDefault();
@@ -835,7 +877,7 @@ function soonRow(item) {
   return comingRow(item, {
     isNew: soon.data.fresh?.includes(item.key),
     end: [item.editions.length ? null : el('small', { textContent: 'No library of yours lists it yet. You get an alert when one does.' }),
-      catalog ? el('div', { className: 'edition' }, el('span', {}, `Print at ${printLibrary().name}: not watched`), link(catalog, 'Look in its catalog')) : null,
+      catalog ? el('div', { className: 'edition' }, el('span', {}, `Print at ${printLibrary().name}: not watched`), el('span', { className: 'do' }, action(catalog, 'Look in its catalog'))) : null,
       item.editions.length ? null : stlUi.askToBuy(item, libbySearches(item))],
   });
 }
@@ -869,15 +911,16 @@ function comingRow(item, { isNew = false, end = [] } = {}) {
     editions.map((e) => el('div', { className: 'edition' },
       el('span', { className: `pill ${e.noHolds ? '' : 'yes'}`, textContent: `${e.format}: ${onHold(e) ? 'you have a hold' : e.noHolds ? 'ordered, no holds yet' : 'hold open'}` }),
       el('span', {}, e.library, best.includes(e) ? el('b', { className: 'best', textContent: 'Shortest line' }) : null, about(e) ? el('small', { textContent: about(e) }) : null),
-      onHold(e) ? null : link(e.url, e.noHolds ? 'Open library catalog' : e.format === 'print' ? 'Place hold in the library catalog' : 'Place hold in Libby'))),
+      onHold(e) ? null : el('span', { className: 'do' }, action(e.url, e.noHolds ? 'Open library catalog' : e.format === 'print' ? 'Place hold in catalog' : 'Place hold in Libby')))),
     end,
-    el('div', { className: 'edition' }, item.date > isoDate(new Date()) ? link(googleCalendarUrl(releaseDay(item)), 'Add release day to Google Calendar') : null,
+    el('div', { className: 'foot' }, item.date > isoDate(new Date()) ? link(googleCalendarUrl(releaseDay(item)), 'Add release day to Google Calendar') : null,
       heldAt(item) ? null : el('button', { textContent: marked ? 'Hold not placed after all' : 'I placed a hold', onclick: () => markHeld(item, !marked) }))));
 }
 
 function showSoon() {
   const { data, authors } = soon;
   $('check-soon').disabled = soon.busy;
+  badge('soon', data?.fresh?.length, 'new');
   $('authors').replaceChildren(...authors.map((name) => el('button', { textContent: `${name} ×`, ariaLabel: `Remove ${name}`, onclick: () => setAuthors(authors.filter((a) => a !== name)) })));
   const ideas = favoriteAuthors([...new Map(Object.values(state.books).flat().map((b) => [b.id, b])).values()], authors);
   $('author-ideas').replaceChildren(...(ideas.length ? [el('small', { textContent: 'Often on your shelf:' }), ...ideas.map((name) => el('button', { textContent: `+ ${name}`, onclick: () => addAuthor(name) }))] : []));
@@ -904,7 +947,7 @@ function showSoon() {
 
 // On order: everything the libraries have bought that is not there yet. Asked only while this list is open.
 
-const orders = { digital: new Map(), print: [], page: 0, count: 0, more: false, run: 0, busy: false, failed: [] };
+const orders = { digital: new Map(), print: [], page: 0, count: 0, more: false, run: 0, busy: false, failed: [], shown: false };
 const orderChoice = () => ({ who: $('orders-who').value, format: $('orders-format').value, week: $('orders-week').checked, text: $('orders-text').value.trim() });
 /** The chosen library, or all of them. */
 const orderLibraries = () => state.libraries.filter((l) => !$('orders-library').value || libraryId(l) === $('orders-library').value);
@@ -925,7 +968,7 @@ function showCatalogOrders({ who, format, text }) {
   const kind = { little: 'Picture books', kids: 'Children’s books', teens: 'Teen books', adults: 'Adult books' }[who] || 'All books';
   $('orders-catalog-title').textContent = `Print on order at ${library.name}`;
   // One library has few books on order, so its list is not narrowed by age.
-  $('orders-catalog-links').replaceChildren(link(catalogOrdersUrl(library, { text }, branch), `${branch}, all ages`), link(catalogOrdersUrl(library, { who, text }), `${kind} at all ${library.name} libraries`));
+  $('orders-catalog-links').replaceChildren(action(catalogOrdersUrl(library, { text }, branch), `${branch}, all ages`), action(catalogOrdersUrl(library, { who, text }), `${kind} at all ${library.name} libraries`));
   $('orders-catalog-note').textContent = `Opens the ${library.name} catalog, the last ordered first. Place the hold there and choose your own library for pickup.`;
 }
 
@@ -935,7 +978,7 @@ function orderGaps({ who, format }) {
   const names = orderLibraries().filter((l) => !orderCatalog(l) && !hasPrintCatalog(l)).map((l) => l.name);
   const missing = names.length ? `No list of print books on order was found for ${names.join(' and ')}.` : '';
   const elsewhere = orderLibraries().find(hasPrintCatalog);
-  return [elsewhere && `For ${elsewhere.name} print, use the links above.`, missing, $('orders-library').value && !orderPlace() && who === 'little' && 'Libby does not mark picture and board books.'].filter(Boolean).join(' ');
+  return [elsewhere && `For ${elsewhere.name} print, use the buttons above.`, missing, $('orders-library').value && !orderPlace() && who === 'little' && 'Libby does not mark picture and board books.'].filter(Boolean).join(' ');
 }
 
 /** Reads the first page, or the next one. Ebook lists are short, so they are read whole and kept while this tab is open. */
@@ -963,7 +1006,7 @@ async function readOrders(next = false) {
 }
 
 function showOrders() {
-  if ($('orders').hidden) return;
+  if (!orders.shown) return;
   const choice = orderChoice();
   const digital = choice.format === 'print' ? [] : orderLibraries().flatMap((l) => orders.digital.get(`${l.key}|${choice.week}`) || []).filter(digitalFits(choice));
   const rows = sortOrders(groupOrders([...digital, ...orders.print]), $('orders-sort').value);
@@ -982,15 +1025,21 @@ function showOrders() {
     ...(place && orders.page ? [link(printOrdersUrl(place, choice), `Open this list at ${place.name}`)] : []));
 }
 
-$('open-orders').onclick = () => {
-  const show = $('orders').hidden;
-  $('orders').hidden = !show;
-  $('open-orders').ariaExpanded = String(show);
-  if (show) { $('orders').scrollIntoView({ behavior: 'smooth' }); fillOrderLibraries(); readOrders(); }
-};
-$('close-orders').onclick = () => { $('orders').hidden = true; $('open-orders').ariaExpanded = 'false'; orders.run++; };
-for (const id of ['orders-library', 'orders-who', 'orders-format', 'orders-week']) $(id).onchange = () => readOrders();
-$('orders-sort').onchange = showOrders;
+/** The list is read when its page is opened, and not again until a choice changes. */
+function openOrders() {
+  if (orders.shown) return;
+  orders.shown = true;
+  readOrders();
+}
+const ORDER_CHOICES = ['orders-library', 'orders-who', 'orders-format', 'orders-sort'];
+const keepOrderChoice = () => save({ ordersChoice: Object.fromEntries(ORDER_CHOICES.map((id) => [id, $(id).value])) });
+async function loadOrderChoice() {
+  const { ordersChoice = {} } = await chrome.storage.local.get('ordersChoice');
+  fillOrderLibraries();
+  for (const id of ORDER_CHOICES) if ([...$(id).options].some((o) => o.value === ordersChoice[id])) $(id).value = ordersChoice[id];
+}
+for (const id of ['orders-library', 'orders-who', 'orders-format', 'orders-week']) $(id).onchange = () => { keepOrderChoice(); readOrders(); };
+$('orders-sort').onchange = () => { keepOrderChoice(); showOrders(); };
 $('orders-form').onsubmit = (event) => { event.preventDefault(); readOrders(); };
 
 // Bookstore pages
@@ -1008,6 +1057,7 @@ async function showStores() {
         await chrome.scripting.unregisterContentScripts({ ids: [id] }).catch(() => { /* Chrome removed it already */ });
         status(`${name} is off.`);
       }
+      showHelpers();
     };
     return el('label', { className: 'check' }, box, ` ${name}`);
   }));
@@ -1034,6 +1084,7 @@ function showLibraries() {
       textContent: 'Remove', ariaLabel: `Remove ${library.name}`,
       onclick: () => setLibraries(state.libraries.filter((l) => l !== library)),
     }))));
+  fillOrderLibraries();
   $('branch-box').hidden = !printLibrary();
 }
 
@@ -1072,21 +1123,28 @@ $('library-form').onsubmit = async (event) => {
   }
 };
 
+function useBranch(value) {
+  state.branch = $('branch').value = value;
+  save({ branch: value });
+  showBooks();
+  showToddler();
+  showHelpers();
+}
+
 $('branch-form').onsubmit = async (event) => {
   event.preventDefault();
   const branch = $('branch').value.trim();
   const say = (text) => { $('branch-status').textContent = text; };
-  const use = (value) => { state.branch = value; save({ branch: value }); showBooks(); showToddler(); };
-  if (!branch) { use(''); return say('No branch: print is checked across the whole network.'); }
+  if (!branch) { useBranch(''); return say('No branch: print is checked across the whole network.'); }
   say('Checking the name with the catalog…');
   try {
     const known = await atCatalogPace(() => branchExists(printLibrary(), branch), (wait) => say(`The catalog can be asked again in ${duration(wait)}. Waiting…`));
     if (!known) return say('The catalog lists no print books on the shelf under that name. Pick a name from the list.');
-    use(branch);
+    useBranch(branch);
     say(`Saved. Print is checked on the shelf at ${branch}.`);
   } catch (error) {
     if (error instanceof CatalogRefused && BRANCHES.includes(branch)) {
-      use(branch);
+      useBranch(branch);
       return say(`Saved, but not confirmed: the catalog asked for a pause until ${clock(error.until)}. Press Save again after that.`);
     }
     say('The catalog did not answer. Try again later.');
@@ -1116,6 +1174,24 @@ async function showNews() {
     el('button', { textContent: 'Dismiss', onclick: async () => { await chrome.storage.local.remove('news'); showNews(); } }));
 }
 
+// What is worth turning on. Each line goes once it is on, or when the reader does not want it.
+
+async function showHelpers() {
+  const { helpersHidden = [] } = await chrome.storage.local.get('helpersHidden');
+  const stores = await Promise.all(Object.values(STORES).map(({ origins }) => chrome.permissions.contains({ origins })));
+  const branch = printLibrary() && !state.branch;
+  const lines = [
+    !libby.on && ['libby', 'Due dates and holds from Libby', 'No typing, and a warning before a paused hold ends.', 'Turn on', turnOnLibby],
+    !stores.includes(true) && ['stores', 'Library answers in online bookstores', 'See if your library has a book before you buy it.', 'Choose stores', () => { go('settings'); $('store-box').scrollIntoView({ block: 'center' }); $('stores').querySelector('input')?.focus(); }],
+    branch && ['branch', `Print on the shelf at ${HOME_BRANCH}`, 'Now a print book counts as available when any CW MARS library has it.', 'Use this branch', () => { useBranch(HOME_BRANCH); status(`Print is now checked on the shelf at ${HOME_BRANCH}.`); }],
+  ].filter((l) => l && !helpersHidden.includes(l[0]));
+  $('helpers').hidden = !lines.length || !state.libraries.length;
+  $('helpers').replaceChildren(el('h3', { textContent: 'Finish setting up' }), el('ul', {}, lines.map(([id, title, why, label, onclick]) => el('li', {},
+    el('span', {}, title, el('small', { textContent: why })),
+    el('span', { className: 'do' }, el('button', { className: 'quiet', textContent: 'No thanks', ariaLabel: `No thanks: ${title}`, onclick: async () => { await save({ helpersHidden: [...helpersHidden, id] }); showHelpers(); } }),
+      el('button', { textContent: label, onclick }))))));
+}
+
 // Welcome: a new reader chooses a library and adds books, and only then meets the rest of the page
 
 let from = 'goodreads';
@@ -1131,23 +1207,17 @@ const added = []; // people added on the welcome page
 function showWelcome() {
   const isNew = state.setup === 'new';
   $('welcome').hidden = !isNew;
-  $('everything').hidden = isNew;
+  $('everything').hidden = $('top').hidden = isNew;
+  $('welcome-title').hidden = !isNew;
   if (!isNew) return;
   $('welcome-libraries').replaceChildren(...state.libraries.map((library) => el('li', {}, el('span', {}, `✓ ${library.name}`, el('small', { textContent: library.place })),
     el('button', { textContent: 'Remove', ariaLabel: `Remove ${library.name}`, onclick: () => setLibraries(state.libraries.filter((l) => l !== library)) }))));
   $('welcome-people').textContent = added.map((p) => `✓ ${p.name}: ${p.source === 'list' ? plural(state.books[p.id].length, 'book') : 'Goodreads shelf'}`).join('   ');
 }
 
-/** Without a library nothing works, so that step then stands first. */
-function placeSettings() {
-  const missing = !state.libraries.length;
-  $('settings').open = missing;
-  if (missing) $('people').before($('settings')); else $('everything').append($('settings'));
-}
-
 function finishWelcome() {
   state.setup = 'done';
-  placeSettings();
+  if (!state.libraries.length) go('settings');
   save({ setup: 'done' });
   showWelcome();
 }
@@ -1200,6 +1270,7 @@ function render() {
   showHolds();
   showLibby();
   showSoon();
+  showHelpers();
 }
 
 await dropOldAnswers();
@@ -1228,15 +1299,15 @@ $('auto').checked = state.auto;
 $('corner').checked = state.corner;
 $('loan-date').value = addDays(isoDate(new Date()), LOAN_DAYS);
 $('welcome-find').append(stlUi.chooser(() => { $('welcome-problem').textContent = ''; }));
-placeSettings();
-if (params.has('settings')) $('settings').open = true;
+await loadOrderChoice();
 render();
 showNews();
 showStores();
-if (params.has('settings')) $('settings').scrollIntoView();
-if (params.has('soon')) $('soon').scrollIntoView();
+const wanted = params.has('pauses') ? 'dates' : Object.keys(VIEWS).find((v) => params.has(v));
+if (state.setup !== 'new' && !state.libraries.length) go('settings');
+else if (wanted && !location.hash) go(wanted);
+else showView();
 if (params.has('pauses')) $('pauses').scrollIntoView();
-if (params.has('dates')) $('dates').scrollIntoView();
 if (params.get('find')) quickCheck(params.get('find'));
 
 // Books checked on Goodreads pages in other tabs show up here too.

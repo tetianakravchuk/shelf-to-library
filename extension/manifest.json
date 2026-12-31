@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Shelf to Library",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "description": "See which books on your family's lists your library has, and put holds and due dates on your calendar.",
   "minimum_chrome_version": "111",
   "action": {

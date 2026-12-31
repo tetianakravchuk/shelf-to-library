@@ -36,8 +36,8 @@ let named=0;
  const store=()=>p.evaluate(()=>chrome.storage.local.get(null)); ok('old lookups dropped',!Object.keys(await store()).some(k=>k.startsWith('lookup3')));
  await p.click('#check'); await st(/^Checked 3 books/); console.log(await p.$$eval('#filters button',b=>b.map(x=>x.textContent)));
  // branch
- await p.click('#settings summary'); await p.fill('#branch','Nowhere'); await p.click('#branch-form button'); await p.waitForFunction(()=>/lists no print/.test(document.querySelector('#branch-status').textContent)); ok('wrong branch refused',(await store()).branch===undefined||(await store()).branch==='');
- await p.fill('#branch','Worcester Main Library'); await p.click('#branch-form button'); await p.waitForFunction(()=>/^Saved/.test(document.querySelector('#branch-status').textContent)); ok('branch saved',(await store()).branch==='Worcester Main Library');
+ await p.click('#views [data-go=settings]');  await p.fill('#branch','Nowhere'); await p.click('#branch-form button'); await p.waitForFunction(()=>/lists no print/.test(document.querySelector('#branch-status').textContent)); ok('wrong branch refused',(await store()).branch===undefined||(await store()).branch==='');
+ await p.fill('#branch','Worcester Main Library'); await p.click('#branch-form button'); await p.waitForFunction(()=>/^Saved/.test(document.querySelector('#branch-status').textContent)); ok('branch saved',(await store()).branch==='Worcester Main Library'); await p.click('#views [data-go=books]'); 
  // kid with pasted list
  await p.click('text=+ Add person'); await p.fill('#name','Mia'); await p.fill('#list','Wonder by R.J. Palacio\nDune by Frank Herbert'); await p.click('#person-form .primary'); await st(/^Checked 2 books/); ok('list profile',/Mia’s books/.test(await p.textContent('#books-title')));
  await p.click('#filters button:has-text("All")'); await p.click('#print-actions button'); await st(/Print check done/); ok('print on shelf',/print: on the shelf/.test(await p.textContent('#books'))&&/249 copies in CW MARS, 1 hold/.test(await p.textContent('#books')));
@@ -46,15 +46,15 @@ let named=0;
  await p.selectOption('#pick-hours','2'); await p.click('#pick'); ok('picker length',/Nothing fits/.test(await p.textContent('#picks'))); await p.selectOption('#pick-hours','4'); await p.click('#pick'); ok('picker 4h',await p.locator('#picks li').count()===1); await p.screenshot({path:'/tmp/e2e/shots/f-mia.png',fullPage:true}); await p.click('#open-picker');
  await p.click('#books button:has-text("Add due date")'); ok('due added',await p.locator('#holds select').first().inputValue()==='due');
  await p.click('#people button:has-text("Everyone")'); ok('family rows',await p.locator('#books > li').count()===5&&await p.locator('#books .who').count()===5);
- await p.click('summary:has-text("Add a due date")'); await p.fill('#loan-title','12 picture books'); await p.click('#loan-form button'); ok('typed loan',/12 picture books/.test(await p.textContent('#holds')));
+ await p.click('#views [data-go=dates]'); await p.click('summary:has-text("Add a due date")'); await p.fill('#loan-title','12 picture books'); await p.click('#loan-form button'); ok('typed loan',/12 picture books/.test(await p.textContent('#holds')));
  const [d]=await Promise.all([p.waitForEvent('download'),p.click('#ics')]); const ics=fs.readFileSync(await d.path(),'utf8').replace(/\r\n /g,''); ok('calendar names',/Due back today: Wonder \(Mia\)/.test(ics)&&/Old Hold \(Me\)/.test(ics));
- await p.screenshot({path:'/tmp/e2e/shots/f-all.png',fullPage:true});
+ await p.screenshot({path:'/tmp/e2e/shots/f-all.png',fullPage:true}); await p.click('#views [data-go=books]'); 
  await p.click('#people button:has-text("Me")'); await p.click('#books li:has-text("Messiah") button:has-text("Show series")'); await p.waitForSelector('.volumes'); ok('series list',await p.locator('.volumes > div').count()===3);
  await p.click('#next-series'); await st(/Found the next book/); ok('next in series',/Children of Dune/.test(await p.textContent('#series')));
- limited=true; await p.click('#print-actions button'); await st(/asked for a pause/); await p.click('#print-actions button'); await p.waitForTimeout(600); ok('one refusal stops everything',hits===1); await p.fill('#branch','Athol Public Library'); await p.click('#branch-form button'); await p.waitForFunction(()=>/not confirmed/.test(document.querySelector('#branch-status').textContent)); ok('branch saved unconfirmed',hits===1);
+ limited=true; await p.click('#print-actions button'); await st(/asked for a pause/); await p.click('#print-actions button'); await p.waitForTimeout(600); ok('one refusal stops everything',hits===1); await p.click('#views [data-go=settings]');  await p.fill('#branch','Athol Public Library'); await p.click('#branch-form button'); await p.waitForFunction(()=>/not confirmed/.test(document.querySelector('#branch-status').textContent)); ok('branch saved unconfirmed',hits===1);
  // alerts
  messiah=true; await p.click('#check-alerts'); await st(/became available/); console.log(await st, await p.textContent('#status')); ok('alert news',/Dune Messiah/.test(await p.textContent('#news'))); ok('notification',await sw.evaluate(async()=>Object.keys(await chrome.notifications.getAll()).length===1)); ok('daily alarm',await sw.evaluate(async()=>(await chrome.alarms.get('daily-check'))?.periodInMinutes===1440));
- await p.click('#check-alerts'); await st(/No waitlisted/); ok('no repeat alert',true);
+ await p.click('#check-alerts'); await st(/No waitlisted/); ok('no repeat alert',true); await p.click('#views [data-go=books]'); 
  await p.reload(); await p.waitForSelector('#books > li',{timeout:5000}).catch(()=>{}); ok('results kept after reload',await p.locator('#books > li').count()>0);
  await p.setViewportSize({width:400,height:900}); await p.screenshot({path:'/tmp/e2e/shots/f-narrow.png',fullPage:true});
  // guest
@@ -85,11 +85,11 @@ let named=0;
  // pause when the library refuses
  await p.evaluate(async()=>{const a=await chrome.storage.local.get(null); await chrome.storage.local.remove(Object.keys(a).filter(k=>k.startsWith('lookup7')));}); refuse=true; n=refused; await l.goto('https://www.goodreads.com/list/show/1'); await inS(l,C,/4 books here/); await l.waitForTimeout(500); ok('refusal stops the page',refused-n<=4); await l.click(`${C} button`); await inS(l,C,/asked for a pause/); ok('refusal is said',true); refuse=false;
  // automatic answer off
- await p.bringToFront(); await p.evaluate(()=>{document.querySelector('#settings').open=true}); await p.click('#auto'); await l.goto('about:blank'); n=queries.length; await b.reload(); await inS(b,'#shelf-to-library-check',/Check my library/); await b.waitForTimeout(500); ok('auto off asks nothing',queries.length===n); await b.click('#shelf-to-library-check button'); await inS(b,'#shelf-to-library-check',/Ebook: available/); ok('button works',true); await b.screenshot({path:'/tmp/e2e/shots/h-book.png'});
+ await p.bringToFront(); await p.click('#views [data-go=settings]');  await p.click('#auto'); await l.goto('about:blank'); n=queries.length; await b.reload(); await inS(b,'#shelf-to-library-check',/Check my library/); await b.waitForTimeout(500); ok('auto off asks nothing',queries.length===n); await b.click('#shelf-to-library-check button'); await inS(b,'#shelf-to-library-check',/Ebook: available/); ok('button works',true); await b.screenshot({path:'/tmp/e2e/shots/h-book.png'});
  await p.bringToFront(); await p.click('#corner'); await b.waitForSelector(C,{state:'detached'}); ok('corner button can be switched off',true);
  // highlighted text, quick check, add to list
  ok('right-click item',await sw.evaluate(()=>new Promise(r=>chrome.contextMenus.update('check-selection',{},()=>r(!chrome.runtime.lastError)))));
- await p.click('text=+ Add person'); await p.fill('#name','Leo'); await p.fill('#list','Dune by Frank Herbert'); await p.click('#person-form .primary'); await st(/^Checked 1 book/);
+ await p.click('#views [data-go=books]'); await p.click('text=+ Add person'); await p.fill('#name','Leo'); await p.fill('#list','Dune by Frank Herbert'); await p.click('#person-form .primary'); await st(/^Checked 1 book/);
  const q=await c.newPage(); q.on('pageerror',e=>errs.push(e.message)); await q.goto(`chrome-extension://${id}/app.html?find=${encodeURIComponent('Wonder by R.J. Palacio')}`); await q.waitForSelector('#quick-result .pill.yes'); ok('quick check',/audiobook: available/.test(await q.textContent('#quick-result')));
  await q.screenshot({path:'/tmp/e2e/shots/g-quick.png'}); await q.click('text=Add to Leo’s list'); await q.waitForTimeout(300); ok('added to list',(await store())['books:'+(await store()).profiles.find(x=>x.name==='Leo').id].books.length===2);
  // several shelves, sort, find

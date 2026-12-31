@@ -56,6 +56,7 @@
     const step = steps.find((s) => !closed.has(`${s.id}:${s.kind}`));
     if (step) {
       return show(step.title, step.text, ...step.links.filter((l) => !l.url.endsWith('/shelf/holds')).map((l) => link(l.url, l.text)),
+        step.year ? button('Show them', () => { hide(); chrome.runtime.sendMessage({ type: 'open-year' }); }, 'main') : '',
         button('Close', () => { closed.add(`${step.id}:${step.kind}`); draw(reply); }));
     }
     const missing = unread ? ` ${count(unread, 'loan')} had no date the extension could read. Look at your shelf here.` : '';

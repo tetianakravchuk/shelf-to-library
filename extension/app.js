@@ -9,6 +9,7 @@ import { atCatalogPace, BATCH, branchExists, CatalogRefused, checkPrint, PACE_MS
 import { digitalFits, digitalOrders, groupOrders, orderCatalog, printOrders, printOrdersUrl, sortOrders } from './lib/onorder.js';
 import { planFor, viewPlan } from './lib/pairs.js';
 import { NOVELIST, STORES } from './lib/sites.js';
+import { addMonths, changeYear, dueSteps, firstMonth, loadYear, makeYear, monthName as yearMonth, monthOf, swapItem, yearContext } from './lib/year.js';
 import { favoriteAuthors, MAX_AUTHORS, monthName, nextMonth, perCopy, shortestLines } from './lib/soon.js';
 import { BRANCHES } from './lib/branches.js';
 import { BOOKS, FORMATS, LOOKUP, PRINT, dropOldAnswers, libraryId, loadState, lookupKey, newId, printKey } from './lib/store.js';
@@ -41,7 +42,7 @@ function status(text, isError = false) {
 
 // Pages. The address keeps the page, so that Back, reload and links from the popup work.
 
-const VIEWS = { books: 'My books', toddler: 'Toddler', soon: 'Coming soon', orders: 'On order', dates: 'Holds and dates', settings: 'Settings' };
+const VIEWS = { books: 'My books', year: 'My year', toddler: 'Toddler', soon: 'Coming soon', orders: 'On order', dates: 'Holds and dates', settings: 'Settings' };
 const viewNow = () => Object.keys(VIEWS).find((v) => location.hash === `#/${v}`) || 'books';
 
 function showView() {
@@ -721,6 +722,138 @@ function showPairs() {
     el('button', { className: 'quiet', textContent: ['done', 'gone'].includes(v.kind) ? 'Remove' : 'Stop this plan', ariaLabel: `Remove the plan for ${v.title}`, onclick: () => chrome.runtime.sendMessage({ type: 'pair-stop', id: v.id }) }))));
 }
 
+// My year: a reading plan, and the day each hold has to be placed
+
+const YEAR_AGE = 2 * 86400e3; // waits older than this are asked again before planning
+let year = null; // { year, views, context }
+let yearSays = '';
+
+async function loadMyYear() { year = await loadYear(); }
+const yearPeople = () => state.profiles.filter((p) => !p.guest);
+const yearDue = () => dueSteps(year?.views || []);
+
+/** The shelf in its own order, each book with what the libraries have. Books they lack stay in, since a new one may still come out. */
+async function yearBooks(p) {
+  const { libby: found, pairs: plans } = await yearContext([]);
+  const books = (state.books[p.id] || []).map((book) => ({ ...book, editions: combine(book, ['ebook', 'audiobook'], state, state.answers).editions }));
+  return { books, libby: found, pairs: plans };
+}
+
+async function planYear() {
+  const p = person($('year-person').value) || yearPeople()[0];
+  const [perMonth, format] = [Number($('year-count').value), $('year-format').value];
+  $('year-make').disabled = true;
+  try {
+    const old = (book) => state.libraries.some((l) => !(Date.now() - state.answers[lookupKey(l, book)]?.at < YEAR_AGE));
+    const shelf = state.books[p.id];
+    if (!shelf || shelf.some(old)) {
+      yearSays = 'Checking your shelf at your libraries first. This can take a few minutes.';
+      showYear();
+      await checkPeople([p]);
+    }
+    const { books, libby: found, pairs: plans } = await yearBooks(p);
+    if (!books.length && !found?.items.length) { yearSays = 'There are no books to plan yet.'; return; }
+    const today = isoDate(new Date());
+    await changeYear((before) => {
+      const same = before?.person === p.id ? before : null;
+      const now = monthOf(today);
+      const past = (same?.items || []).filter((i) => i.month < now);
+      const start = same?.items.some((i) => i.month === now) ? now : firstMonth(today);
+      const held = (i) => found?.items.some((x) => x.titleId === i.titleId && x.kind !== 'paused');
+      const keep = (same?.items || []).filter((i) => i.month >= now && (i.finished || i.placed || i.borrowed || i.restarted || i.pinned || held(i)));
+      const skipped = same?.skipped || [];
+      const items = makeYear({ books, libby: found, pairs: plans, perMonth, format, skipped: [...skipped, ...past.map((i) => i.id)], keep, today, start });
+      return { person: p.id, perMonth, format, skipped, made: today, items: [...past, ...items] };
+    });
+    await loadMyYear();
+    const unknown = books.filter((b) => !state.libraries.every((l) => state.answers[lookupKey(l, b)])).length;
+    yearSays = unknown ? `${plural(unknown, 'book')} on this shelf could not be checked yet. Press “Plan again” later to count them too.` : '';
+  } finally {
+    $('year-make').disabled = false;
+    showYear();
+    showHelpers();
+  }
+}
+$('year-form').onsubmit = (event) => { event.preventDefault(); planYear(); };
+$('year-count').append(...Array.from({ length: 10 }, (_, i) => el('option', { value: i + 1, textContent: i + 1 })));
+
+async function editYear(change) {
+  await changeYear(change);
+  await loadMyYear();
+  showYear();
+}
+
+async function swapYear(item) {
+  const p = person(year.year.person) || yearPeople()[0];
+  const { books } = await yearBooks(p);
+  let gone = false;
+  await changeYear((y) => {
+    const after = swapItem(y.items, item.id, { books, skipped: y.skipped, format: y.format, today: isoDate(new Date()) });
+    gone = after.items.length < y.items.length;
+    return { ...y, ...after };
+  });
+  yearSays = gone ? `No other book on this shelf can come in ${yearMonth(item.month)}, so “${item.title}” was only taken out.` : '';
+  await loadMyYear();
+  showYear();
+}
+
+function yearRow({ item, view }, months) {
+  const cover = item.cover.startsWith('https://') ? el('img', { src: item.cover, alt: '', loading: 'lazy' }) : el('div', { className: 'blank' });
+  const move = el('select', { ariaLabel: `Month for ${item.title}`, onchange: () => editYear((y) => {
+    const rest = y.items.filter((i) => i.id !== item.id);
+    return { ...y, items: [...rest, { ...item, month: move.value, pinned: true, late: false, told: undefined }] };
+  }) }, months.map((m) => el('option', { value: m, textContent: yearMonth(m) })));
+  move.value = item.month;
+  return el('li', {}, cover, el('div', {},
+    link(`https://www.goodreads.com/search?${new URLSearchParams({ q: `${item.title} ${item.author}`.trim() })}`, item.title),
+    el('small', { textContent: [item.author, view.format, item.late && !item.finished && 'moved here from an earlier month'].filter(Boolean).join(', ') }),
+    stlUi.planBox(view, async () => { await loadMyYear(); showYear(); }),
+    item.finished ? null : el('div', { className: 'foot year-foot' }, move,
+      el('button', { type: 'button', textContent: 'Another book', ariaLabel: `Another book instead of ${item.title}`, onclick: () => swapYear(item) }),
+      el('button', { type: 'button', textContent: 'Take out', ariaLabel: `Take ${item.title} out of the year`, onclick: () => editYear((y) => ({ ...y, skipped: [...y.skipped, item.id], items: y.items.filter((i) => i.id !== item.id) })) }))));
+}
+
+function showYear() {
+  const plan = year?.year;
+  const people = yearPeople();
+  const chosen = $('year-person').value || plan?.person || person()?.id;
+  $('year-person').replaceChildren(...people.map((p) => el('option', { value: p.id, textContent: p.name })));
+  $('year-person').value = people.some((p) => p.id === chosen) ? chosen : people[0]?.id;
+  $('year-who').hidden = people.length < 2;
+  if (!$('year-form').dataset.set) {
+    $('year-form').dataset.set = '1';
+    $('year-count').value = plan?.perMonth || 4;
+    $('year-format').value = plan?.format || '';
+  }
+  $('year-make').textContent = plan ? 'Plan again' : 'Plan my year';
+  $('year-note').textContent = [yearSays, plan ? '“Plan again” keeps books you have placed, borrowed or moved.' : 'Your own Libby holds come first, then your shelf from the top.',
+    !libby.on && 'Turn on Libby dates under Holds and dates, and your holds are counted too.'].filter(Boolean).join(' ');
+
+  const due = yearDue();
+  const now = [...due, ...(year?.views || []).map(({ view }) => view).filter((v) => v.due && v.of !== 'year')]; // a plan for both formats counts on Holds and dates
+  badge('year', due.length, 'to do now');
+  $('year-ics').hidden = !year?.views.some(({ view }) => view.of === 'year' && view.calendar);
+  $('year-now').hidden = !plan?.items.length;
+  const ahead = (year?.views || []).map(({ view }) => view).filter((v) => !v.due && v.date).sort((a, b) => a.date.localeCompare(b.date))[0];
+  $('year-now').replaceChildren(el('h3', { textContent: now.length ? `Now: ${plural(now.length, 'thing')} to do` : 'Nothing to do now' }),
+    ...now.map((v) => el('div', { className: 'next' }, el('strong', { textContent: v.title }), stlUi.planBox(v, async () => { await loadMyYear(); showYear(); }))),
+    ...(!now.length && ahead ? [el('p', { textContent: `Next on ${dayName(ahead.date)}: ${ahead.title}. I’ll remind you.` })] : []));
+
+  const strip = $('year-strip');
+  strip.hidden = !due.length;
+  if (due.length) strip.replaceChildren(el('div', {}, el('strong', { textContent: due.length === 1 ? due[0].title : `${due.length} things to do for your reading year` }), el('small', { textContent: due.length === 1 ? due[0].text : due.slice(0, 3).map((v) => v.title).join(', ') })), Object.assign(link('#/year', 'Open My year'), { className: 'act', target: '' }));
+
+  const months = [...new Set((year?.views || []).map(({ item }) => item.month))].sort();
+  const choices = months.length ? Array.from({ length: 12 }, (_, n) => addMonths(monthOf(isoDate(new Date())), n)) : [];
+  if (months.length && !choices.includes(months.at(-1))) choices.push(months.at(-1));
+  $('year-books').replaceChildren(...months.flatMap((m) => {
+    const rows = year.views.filter(({ item }) => item.month === m);
+    const read = rows.filter(({ item }) => item.finished).length;
+    return [el('li', { className: 'month' }, el('h3', { textContent: yearMonth(m) }), el('small', { textContent: `${plural(rows.length, 'book')}${read ? `, ${read} finished` : ''}` })), ...rows.map((r) => yearRow(r, choices))];
+  }));
+}
+$('year-ics').onclick = () => download(year.views.flatMap(({ view }) => view.of === 'year' && view.calendar ? [view.calendar.entry] : []));
+
 // Dates from Libby
 
 const libby = { on: false, found: null, skipped: [], cards: {}, saved: null };
@@ -1276,6 +1409,7 @@ async function showHelpers() {
   const novelist = await chrome.permissions.contains({ origins: NOVELIST.origins });
   const branch = printLibrary() && !state.branch;
   const lines = [
+    !year && ['year', 'A reading year, planned for you', 'Which ebooks and audiobooks to read each month, and when to place each hold.', 'Plan my year', () => go('year')],
     !libby.on && ['libby', 'Due dates and holds from Libby', 'No typing, and a warning before a paused hold ends.', 'Turn on', turnOnLibby],
     !stores.includes(true) && ['stores', 'Library answers in online bookstores', 'See if your library has a book before you buy it.', 'Choose stores', () => { go('settings'); $('store-box').scrollIntoView({ block: 'center' }); $('stores').querySelector('input')?.focus(); }],
     !novelist && ['novelist', 'Library answers on NoveList', 'See what your libraries have on its book pages, lists and read-alikes.', 'Turn on', turnOnNoveList],
@@ -1366,6 +1500,7 @@ function render() {
   showHolds();
   showLibby();
   showSoon();
+  showYear();
   showHelpers();
 }
 
@@ -1373,6 +1508,8 @@ await dropOldAnswers();
 await loadAnswers();
 await loadLibby();
 await loadPairs();
+await changeYear();
+await loadMyYear();
 await loadSoon();
 
 // Opened from someone's Goodreads page: show that person without saving them.
@@ -1416,6 +1553,7 @@ chrome.storage.onChanged.addListener((changes) => {
     // Libby was opened in another tab.
     if (key === 'holds' && JSON.stringify(newValue) !== JSON.stringify(state.holds)) { state.holds = newValue || []; showHolds(); showLibby(); }
     if (key === 'pairs') loadPairs().then(() => { showPairs(); showHolds(); showBooks(); });
+    if (key === 'year' || (key === 'pairs' && year) || (key === 'libby' && year)) loadMyYear().then(showYear);
     if (key === 'soon' && !soon.busy) loadSoon().then(showSoon);
     if (key === 'libby' && JSON.stringify(newValue?.items) !== JSON.stringify(libby.found?.items)) loadLibby().then(showLibby);
   }

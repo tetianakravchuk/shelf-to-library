@@ -6,12 +6,12 @@ import { LIBBY_SHELF } from './libby.js';
 // reader unsuspends it. The extension remembers when that is. It never presses anything in Libby.
 
 const PAUSE_YEAR = 365; // Libby drops a hold that is suspended for this many days in a row
-const BEFORE_LAPSE = 14;
+export const BEFORE_LAPSE = 14;
 const TELL_AGAIN = 3; // days between two alerts about the same step
 const TELL_TIMES = 4;
 
 const titleIdOf = (url) => /^https:\/\/libbyapp\.com\/.*\/page-1\/(\d+)$/.exec(url)?.[1] || '';
-const daysBetween = (from, to) => Math.round((Date.parse(to) - Date.parse(from)) / 86400e3);
+export const daysBetween = (from, to) => Math.round((Date.parse(to) - Date.parse(from)) / 86400e3);
 const later = (a, b) => a > b ? a : b;
 const DATE = /^\d{4}-\d\d-\d\d$/;
 
@@ -85,11 +85,11 @@ export function nextStep(plan, libby, today = isoDate(new Date())) {
   return { ...step(fast.free && !f ? 'take' : 'restart'), date, due: date <= today, lapse, slowHere: here(s) || have(s), until: here(s) ? s.date : '' };
 }
 
-const dayText = (iso, today) => {
+export const dayText = (iso, today) => {
   const [y, m, d] = iso.split('-').map(Number);
   return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'long', day: 'numeric', ...(iso.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' }) });
 };
-const around = (iso, today) => daysBetween(today, iso) > 60 ? new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) : dayText(iso, today);
+export const around = (iso, today) => daysBetween(today, iso) > 60 ? new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) : dayText(iso, today);
 const time = (days) => days > 60 ? `${Math.round(days / 7)} weeks` : days === 1 ? '1 day' : `${Math.max(1, days)} days`;
 
 /** The entry for a calendar, on the day of the next thing to do. */

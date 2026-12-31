@@ -104,10 +104,12 @@ globalThis.stlUi = (() => {
     const draw = (v) => {
       if (!v) return box.replaceChildren(el('small', { textContent: 'That did not work. Reload the page and try again.' }));
       const change = async (message) => { try { draw(await send(message)); } catch { return draw(null); } onChange(); };
-      const { button, calendar } = v;
-      const add = calendar && !calendar.added ? Object.assign(link(calendar.url, `Add ${calendar.entry.kind === 'take' ? '' : 'the restart '}to Google Calendar`), { onclick: () => { setTimeout(() => change({ type: 'pair-calendar', id: v.id, date: calendar.date }), 300); } }) : null;
+      const { button, other, calendar } = v;
+      const of = v.of || 'pair';
+      const done = (b) => b && el('button', { type: 'button', textContent: b.text, onclick: () => change({ type: `${of}-done`, id: v.id, flag: b.flag }) });
+      const add = calendar && !calendar.added ? Object.assign(link(calendar.url, `Add ${calendar.entry.kind === 'resume' ? 'the restart ' : ''}to Google Calendar`), { onclick: () => { setTimeout(() => change({ type: `${of}-calendar`, id: v.id, date: calendar.date }), 300); } }) : null;
       box.replaceChildren(...[v.when && el('b', { textContent: v.when }), el('div', { className: v.due ? 'step' : '', textContent: v.text }), v.then && el('small', { textContent: v.then }), calendar?.note && el('small', { textContent: calendar.note }),
-        el('div', { className: 'do' }, v.links.map(({ url, text }) => link(url, text)), add, button ? el('button', { type: 'button', textContent: button.text, onclick: () => change({ type: 'pair-done', id: v.id, flag: button.flag }) }) : null)].filter(Boolean));
+        el('div', { className: 'do' }, v.links.map(({ url, text }) => link(url, text)), add, done(button), done(other))].filter(Boolean));
     };
     draw(view);
     return box;

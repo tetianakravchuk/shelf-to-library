@@ -16,6 +16,7 @@
     </form>
     <nav id="views" aria-label="Pages">
       <a href="#/books" data-go="books">My books</a>
+      <a href="#/year" data-go="year">My year</a>
       <a href="#/toddler" data-go="toddler">Toddler</a>
       <a href="#/soon" data-go="soon">Coming soon</a>
       <a href="#/orders" data-go="orders" id="open-orders">On order</a>
@@ -59,6 +60,8 @@
   <ul id="quick-result" class="books"></ul>
 
   <div data-view="books">
+  <section id="year-strip" class="card" hidden></section>
+
   <section id="helpers" class="card" hidden></section>
 
   <section id="news" class="card" hidden></section>
@@ -127,6 +130,24 @@
     </div>
     <div class="actions" id="print-actions"></div>
     <ul id="books" class="books"></ul>
+  </section>
+  </div>
+
+  <div data-view="year">
+  <section id="year">
+    <div class="heading"><h2>My reading year</h2><button id="year-ics" hidden>All dates for any calendar (.ics)</button></div>
+    <p class="lead">Ebooks and audiobooks for the next twelve months, and the day to place each hold. You press the buttons in Libby, and I tell you when.</p>
+    <form id="year-form" class="card">
+      <div class="fields">
+        <div id="year-who"><label for="year-person">Books from</label><select id="year-person"></select></div>
+        <div><label for="year-count">Books a month</label><select id="year-count"></select></div>
+        <div><label for="year-format">Format</label><select id="year-format"><option value="">Ebooks and audiobooks</option><option value="ebook">Only ebooks</option><option value="audiobook">Only audiobooks</option></select></div>
+        <div class="end"><button class="primary" id="year-make">Plan my year</button></div>
+      </div>
+      <small id="year-note" role="status"></small>
+    </form>
+    <div id="year-now" class="card" hidden></div>
+    <ul id="year-books" class="books"></ul>
   </section>
   </div>
 

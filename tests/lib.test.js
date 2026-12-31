@@ -542,3 +542,88 @@ test('plan: Libby is remembered, alerts repeat a little, and odd messages are re
   assert.deepEqual(told, [1, 4, 7, 10]);
   assert.equal(readPlan({ title: 'X', slow: { format: 'ebook', url: 'https://evil.test/page-1/2', ready: day(1) }, fast: {} }), null);
 });
+
+// My year
+
+const Y = await import('../extension/lib/year.js');
+const TODAY = '2026-12-31';
+const lib2 = { system: 'overdrive', key: 'town', name: 'Town' };
+const yEd = (format, waitDays, more = {}) => ({ format, available: waitDays === 0, waitDays, copies: 3, holds: 0, url: `https://libbyapp.com/library/town/everything/page-1/${format}${waitDays}`, library: lib2, ...more });
+const yBook = (id, author, editions, more = {}) => ({ id, title: `Lantern ${id}`, author, cover: '', editions, ...more });
+const NAMES = ['Ash', 'Birch', 'Cedar', 'Dale', 'Elm', 'Fern', 'Grove', 'Hazel', 'Iris', 'Jade', 'Kelp', 'Linden', 'Maple', 'Nettle', 'Oak', 'Pine', 'Quince', 'Reed', 'Sage', 'Thorn'];
+const yShelf = (n, wait) => Array.from({ length: n }, (_, i) => yBook(`b${wait}-${i}`, `Ann ${NAMES[i % 20]}`, [yEd('ebook', wait), yEd('audiobook', wait)]));
+const yHold = (n, kind, date, more = {}) => ({ id: `h${n}`, titleId: `t${n}`, kind, date, title: `Harbor ${n}`, author: `Bo ${NAMES[n]}`, format: 'audiobook', library: 'Town', ...more });
+
+test('a year fills every month, half with books that have a line, and nothing twice', () => {
+  const items = Y.makeYear({ books: [...yShelf(60, 0), ...yShelf(40, 60)], libby: null, perMonth: 4, today: TODAY });
+  const by = Object.groupBy(items, (i) => i.month);
+  assert.deepEqual(Object.keys(by).sort(), Array.from({ length: 12 }, (_, n) => `2027-${String(n + 1).padStart(2, '0')}`));
+  assert.ok(Object.values(by).every((m) => m.length === 4 && new Set(m.map((i) => i.author)).size === 4));
+  assert.equal(new Set(items.map((i) => i.id)).size, 48);
+  assert.ok(by['2027-01'].every((i) => i.id.startsWith('b0')), 'a two-month line cannot come in January');
+  assert.equal(by['2027-04'].filter((i) => i.id.startsWith('b60')).length, 2);
+  const audio = items.filter((i) => i.format === 'audiobook').length;
+  assert.ok(audio >= 20 && audio <= 28);
+});
+
+test('paused holds come before Libby drops them, spread out', () => {
+  const holds = [...[1, 2, 3, 4].map((n) => yHold(n, 'paused', '2027-02-05')), ...[5, 6, 7, 8, 9].map((n) => yHold(n, 'paused', '2027-10-20'))];
+  const items = Y.makeYear({ books: yShelf(60, 0), libby: { at: 1, items: holds }, perMonth: 4, today: TODAY });
+  const month = (n) => items.find((i) => i.title === `Harbor ${n}`).month;
+  assert.deepEqual([1, 2, 3, 4].map(month), Array(4).fill('2027-01'));
+  assert.deepEqual([5, 6, 7, 8, 9].map(month), ['2027-02', '2027-02', '2027-03', '2027-03', '2027-04']);
+  const year = { items, made: TODAY, perMonth: 4, skipped: [] };
+  const views = Y.viewYear(year, { editionsOf: () => [], libby: { at: 1, items: holds }, pairs: [], today: TODAY });
+  for (const { item, view } of views.filter((v) => /Harbor/.test(v.item.title))) {
+    assert.ok(view.date <= holds.find((h) => h.title === item.title).date && ['restart', 'renew'].includes(view.kind), view.text);
+  }
+});
+
+test('the day of a step follows the line', () => {
+  const at = (editions, more = {}) => Y.nextFor({ id: 'x', title: 'Lantern', author: 'A B', format: 'ebook', month: '2027-06', ...more }, { wanted: '2027-06-01', editions, libby: more.libby || null, today: TODAY });
+  assert.deepEqual([at([yEd('ebook', 60)]).kind, at([yEd('ebook', 60)]).date], ['place', '2027-03-17']);
+  assert.ok(at([yEd('ebook', 200)]).due, 'a long line is joined today');
+  assert.deepEqual([at([yEd('ebook', 0)]).kind, at([yEd('ebook', 0)]).date], ['borrow', '2027-06-01']);
+  assert.ok(at([yEd('ebook', 20, { release: '2027-02-01' })]).due, 'a book that is not out yet is held at once');
+  assert.equal(at([]).kind, 'watch');
+  assert.equal(at([yEd('ebook', 0, { maybe: true, lineDays: 30 })]).kind, 'try');
+  assert.equal(at([yEd('ebook', 60)], { placed: 5 }).kind, 'wait');
+  assert.equal(at([yEd('ebook', 200)], { placed: 5, libby: { at: 5 + 3600e3, items: [] } }).kind, 'place', 'Libby has no such hold');
+  const hold = (kind, more) => ({ at: 9, items: [{ titleId: '1', title: 'Lantern', author: 'A B', format: 'ebook', library: 'Town', kind, date: '2027-01-03', ...more }] });
+  assert.equal(at([], { libby: hold('pickup') }).kind, 'hold-back');
+  assert.equal(at([], { libby: hold('due') }).kind, 'reading');
+  assert.equal(at([yEd('ebook', 0)], { libby: hold('paused', { date: '2027-02-05' }) }).kind, 'borrow', 'free anyway');
+  assert.deepEqual([at([], { libby: hold('paused', { date: '2027-02-05' }) }).kind, at([], { libby: hold('paused', { date: '2027-02-05' }) }).date], ['renew', '2027-01-22']);
+});
+
+test('new books wait for their first lines to pass, and a later edition is not a new book', () => {
+  const books = [yBook('new', 'New Writer', [], { date: '2027-03-10' }), yBook('old', 'Old Writer', [yEd('ebook', 0)], { date: '2027-08-01' }), ...yShelf(50, 0)];
+  const items = Y.makeYear({ books, libby: null, perMonth: 4, today: TODAY });
+  assert.equal(items.find((i) => i.id === 'new').month, '2027-06');
+  assert.equal(items.find((i) => i.id === 'old').month, '2027-01');
+});
+
+test('unfinished books move on, swaps stay in the month, alerts do not repeat for ever', () => {
+  const books = yShelf(30, 0);
+  const items = Y.makeYear({ books, libby: null, perMonth: 2, today: TODAY });
+  const year = { items, made: TODAY, perMonth: 2, skipped: [], format: '' };
+  const rolled = Y.rollOn({ ...year, items: items.map((i, n) => n ? i : { ...i, finished: 1 }) }, null, '2027-02-01');
+  assert.equal(rolled.items[0].month, '2027-01');
+  assert.equal(rolled.items[1].month, '2027-02');
+  assert.ok(Object.values(Object.groupBy(rolled.items, (i) => i.month)).every((m) => m.length <= 2));
+  assert.equal(rolled.items.length, items.length);
+  const swapped = Y.swapItem(items, items[2].id, { books, skipped: [], format: '', today: TODAY });
+  assert.equal(swapped.items[2].month, items[2].month);
+  assert.ok(!swapped.items.some((i) => i.id === items[2].id) && swapped.items.length === items.length);
+  let now = year;
+  let told = 0;
+  for (let d = 0; d < 30; d++) {
+    const today = `2027-01-${String(d + 1).padStart(2, '0')}`;
+    const { year: after, note } = Y.tellYear(now, Y.viewYear(now, { editionsOf: (i) => books.find((b) => b.id === i.id).editions, libby: null, pairs: [], today }), today);
+    now = after; if (note) told++;
+  }
+  assert.equal(told, 8, 'two books, four times each');
+  const loan = { at: 50, items: [{ titleId: '1', title: items[0].title, author: items[0].author, kind: 'due', date: '2027-01-20' }] };
+  const seen = Y.learnYear(year, loan);
+  assert.ok(Y.learnYear(seen, { at: 60, items: [] }).items[0].finished);
+});

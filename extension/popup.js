@@ -4,6 +4,7 @@ import { LIBBY_ACCESS, LIBBY_SHELF, newItems } from './lib/libby.js';
 import { viewPlan } from './lib/pairs.js';
 import { isNoveList, NOVELIST } from './lib/sites.js';
 import { loadState } from './lib/store.js';
+import { dueSteps, loadYear } from './lib/year.js';
 
 const { el, send, count, STYLE, chooser, lines, Checker } = stlUi;
 const AT_ONCE = 20;
@@ -41,7 +42,7 @@ async function checkText() {
 
 root.append(
   el('style', { textContent: `${STYLE} header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; } header b { flex: 1; font-size: 16px; } h2 { font-size: 14px; margin: 12px 0 6px; }
-    nav { display: flex; gap: 6px; margin-bottom: 12px; } nav button { flex: 1 1 auto; padding: 6px 4px; font-size: 13px; }
+    nav { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; } nav button { flex: 1 1 auto; padding: 6px 4px; font-size: 13px; }
     section { border-top: 1px solid #dce1dd; margin: 12px 0; padding-top: 12px; } section:empty { display: none; } section h2 { margin-top: 0; }
     .day { font-weight: 600; margin: 8px 0 2px; }   .at { border-top: 1px solid #dce1dd; padding-top: 10px; margin-top: 12px; color: #5b6760; font-size: 13px; } .late { color: #a3261b; } .due { padding: 2px 0; } .who { display: inline-block; border: 1px solid #aebbb3; border-radius: 10px; padding: 0 8px; font-size: 12px; margin-left: 6px; }` }),
   el('header', {}, el('b', { textContent: 'Shelf to Library' }), el('button', { className: 'main', textContent: 'Open my books', onclick: () => openApp() })),
@@ -50,7 +51,7 @@ root.append(
   typed, week, page, libraries);
 
 const openPage = (url) => chrome.tabs.create({ url });
-const PAGES = { toddler: 'Toddler', soon: 'Coming soon', orders: 'On order', dates: 'Dates' };
+const PAGES = { year: 'My year', toddler: 'Toddler', soon: 'Coming soon', orders: 'On order', dates: 'Dates' };
 const openDates = () => openPage(chrome.runtime.getURL('app.html?dates=1'));
 
 /** What to pick up, borrow or take back in the next seven days, and for whom. */
@@ -62,7 +63,8 @@ async function showWeek() {
   if (!mine.length && !holds.length) return week.replaceChildren(); // a new reader chooses a library first
   const fresh = newItems(libby?.items || [], holds, libbySkipped).filter((item) => item.kind !== 'estimate').length;
   const soon = thisWeek(holds);
-  const rows = pairs.map((p) => viewPlan(p, libbyOn ? libby : null)).filter((v) => v.due).slice(0, WEEK_ROWS).flatMap((v) => [el('div', { className: 'day', textContent: v.title }), stlUi.planBox(v)]);
+  const forYear = dueSteps((await loadYear())?.views || []);
+  const rows = [...pairs.map((p) => viewPlan(p, libbyOn ? libby : null)).filter((v) => v.due), ...forYear].slice(0, WEEK_ROWS).flatMap((v) => [el('div', { className: 'day', textContent: v.title }), stlUi.planBox(v)]);
   let day = '';
   for (const hold of soon.slice(0, WEEK_ROWS)) {
     const name = dayName(hold.date);
@@ -71,6 +73,7 @@ async function showWeek() {
     rows.push(el('div', { className: 'due' }, `${whatToDo(hold).replace(/ by$/, '')}: `,
       hold.url ? el('a', { href: hold.url, target: '_blank', rel: 'noreferrer', textContent: hold.title }) : hold.title, who ? el('span', { className: 'who', textContent: who }) : null));
   }
+  if (forYear.length > WEEK_ROWS) rows.push(el('p', {}, el('button', { textContent: 'All steps', onclick: () => openPage(chrome.runtime.getURL('app.html#/year')) })));
   const more = soon.length - WEEK_ROWS;
   const read = libbyOn && libby ? `Libby read ${new Date(libby.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}. ` : '';
   week.replaceChildren(el('h2', { textContent: 'This week' }),

@@ -9,6 +9,7 @@ import { fetchNewest, fetchShelf, findOwnId, parseGoodreadsUser } from './lib/go
 import { findComing, isUpcoming, monthAlert, nextMonth, soonAlert } from './lib/soon.js';
 import { isoDate } from './lib/calendar.js';
 import { learn, markDone, pairAlert, planFor, readPlan, toTell, viewPlan } from './lib/pairs.js';
+import { changeYear, loadYear, pressYear, yearDaily, yearStep } from './lib/year.js';
 import { normalize } from './lib/match.js';
 import { alertText, findNewlyAvailable } from './lib/alerts.js';
 
@@ -87,7 +88,9 @@ async function takeShelf(shelf) {
     ...(JSON.stringify(holds) === JSON.stringify(state.holds) ? {} : { holds }),
   });
   const pairs = await changePairs((plans) => plans.map((p) => learn(p, { at: Date.now(), items })));
-  const steps = pairs.map((p) => viewPlan(p, { at: Date.now(), items })).filter((v) => v.due);
+  await changeYear();
+  const forYear = yearStep((await loadYear())?.views || []);
+  const steps = [...pairs.map((p) => viewPlan(p, { at: Date.now(), items })).filter((v) => v.due), ...(forYear ? [forYear] : [])];
   const news = newItems(items, holds, skipped);
   const waiting = news.filter((item) => item.kind === 'estimate').length;
   const { pauseSeen = [] } = await chrome.storage.local.get('pauseSeen');
@@ -133,6 +136,12 @@ async function pairReminders() {
   let news = [];
   await changePairs((plans) => { const told = toTell(plans, libby); news = told.news; return told.plans; });
   if (news.length) await chrome.notifications.create('pairs', { type: 'basic', iconUrl: 'icons/128.png', ...pairAlert(news) });
+}
+
+/** Places, restarts and loans of the reading year that are due, together in one alert. */
+async function yearReminders() {
+  const note = await yearDaily((await loadState()).alerts);
+  if (note) await chrome.notifications.create('year', { type: 'basic', iconUrl: 'icons/128.png', ...note });
 }
 
 const PAUSE_NOTE_DAYS = 45; // the note on Libby comes earlier than the alert, since the reader is there already
@@ -243,9 +252,9 @@ async function pauseReminders() {
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name !== DAILY) return;
-  for (const job of [dailyCheck, pairReminders, pauseReminders, checkSoon, monthlyPreview]) await job().catch(() => { /* one that fails must not stop the others */ });
+  for (const job of [dailyCheck, pairReminders, yearReminders, pauseReminders, checkSoon, monthlyPreview]) await job().catch(() => { /* one that fails must not stop the others */ });
 });
-const NOTE_PAGES = { soon: '?soon=1', month: '?soon=1', pauses: '?pauses=1', pairs: '?dates=1' };
+const NOTE_PAGES = { soon: '?soon=1', month: '?soon=1', pauses: '?pauses=1', pairs: '?dates=1', year: '?year=1' };
 chrome.notifications.onClicked.addListener((id) => { chrome.notifications.clear(id); openApp(NOTE_PAGES[id] || '?news=1'); });
 
 /** The one book of a bookstore page. */
@@ -370,6 +379,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     return true;
   }
   if (['pair-save', 'pair-done', 'pair-stop', 'pair-calendar'].includes(message.type)) { changePair(message).then(reply, () => reply(null)); return true; }
+  if (['year-done', 'year-calendar'].includes(message.type)) { pressYear(message).then(reply, () => reply(null)); return true; }
   if (message.type === 'find-libraries') { findLibraries(String(message.text)).then(reply, () => reply(null)); return true; }
   if (message.type === 'add-library') { addLibrary(message.library).then(reply, () => reply('That did not work. Try again.')); return true; }
   if (message.type === 'count' && sender.tab) {
@@ -384,6 +394,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message.type === 'libby-pauses-seen') pausesSeen();
   if (message.type === 'open-pauses') openApp('?pauses=1');
   if (message.type === 'open-dates') openApp('?dates=1');
+  if (message.type === 'open-year') openApp('?year=1');
   if (message.type === 'open-app') openApp();
   if (message.type === 'check-alerts') { dailyCheck().then(reply, () => reply(null)); return true; }
   return false;

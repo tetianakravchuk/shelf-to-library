@@ -165,3 +165,7 @@ details .fields { margin-top: 12px; }
 
 .card > form:first-child label, .card > .fields:first-child label { margin-top: 0; }
 #toddler-orders button { border-color: var(--accent); color: var(--accent); font-size: 14px; font-weight: 600; padding: 5px 11px; }
+#year-now { margin: 12px 0; background: var(--soft-accent); } #year-now h3 { margin: 0; } #year-now .next { margin-top: 14px; }
+#year-strip { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; margin-bottom: 16px; background: var(--soft-accent); }
+#year-form .end { align-self: end; } #year-form .fields { row-gap: 10px; } #year-note { margin-top: 10px; }
+.year-foot select { padding: 3px 6px; font-size: 13px; }

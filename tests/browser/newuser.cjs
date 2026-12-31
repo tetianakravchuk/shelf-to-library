@@ -222,8 +222,9 @@ async function onOrder() {
   // ask to buy
   await x.c.grantPermissions(['clipboard-read', 'clipboard-write']);
   await p.click('#views [data-go=books]');  await p.click('#check'); await shown(p, '#status', /^Checked 1 book/); await p.locator('#filters button', { hasText: 'All' }).click();
-  await p.click('#books button:has-text("Ask my library")'); const [form] = await Promise.all([x.c.waitForEvent('page'), p.click('text=Grafton’s suggestion form')]); await form.waitForLoadState();
-  await p.bringToFront(); await shown(p, '#books', /Copied: Old Oak by Lee Park/); ok('buy: form opens, title and author copied', form.url().startsWith('https://docs.google.com/forms/') && await p.evaluate(() => navigator.clipboard.readText()) === 'Old Oak by Lee Park');
+  await p.click('#books button:has-text("Ask my library")'); const [form] = await Promise.all([x.c.waitForEvent('page'), p.click('#books .ask a:text-is("ebook")')]); await form.waitForLoadState(); const filled = new URL(form.url()).searchParams;
+  ok('buy: Grafton’s form with title, author and format, and no contact details', filled.get('entry.1701287182') === 'Old Oak' && filled.get('entry.1246225463') === 'Lee Park' && filled.get('entry.1758385271') === 'eBook' && !filled.has('entry.1488875257'), form.url()); await p.bringToFront(); await p.click('text=Boston’s suggestion page');
+  await p.bringToFront(); await shown(p, '#books', /Copied: Old Oak by Lee Park/); ok('buy: Boston’s page, title and author copied', await p.evaluate(() => navigator.clipboard.readText()) === 'Old Oak by Lee Park');
   await p.screenshot({ path: '/tmp/e2e/shots/o-buy.png' });
   // note on Libby about paused holds
   x.libby.cards = [{ cardId: '900' }]; x.libby.titles = [{ titleId: '5', title: 'Tall Grass', format: 'ebook' }]; x.libby.holds = [{ titleId: '5', cardId: '900', websiteId: '1', suspendTime: now + 33 * DAY, holding: { estimatedPosition: 1 } }];

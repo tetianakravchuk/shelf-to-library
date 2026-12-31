@@ -8,18 +8,28 @@ globalThis.stlUi = (() => {
     grafton: 'https://docs.google.com/forms/d/e/1FAIpQLSceZXdHPuPE9DN9te6oqqJyHKqIC7o9c9PMrUNbqKQE6BtO3Q/viewform',
     boston: 'https://bpl.bibliocommons.com/suggested_purchases',
   };
-  /** Opens the libraries' own suggestion pages with the title and author ready to paste. Nothing is filled in or sent. */
-  function askToBuy(book, libby = []) {
-    const words = [book.title.replace(/\s*\([^()]*#[^()]*\)\s*$/, ''), book.author].filter(Boolean).join(' by ');
-    const note = el('small', { role: 'status', textContent: `The title and author are copied for you to paste. Grafton’s form asks for your contact details if you want the hold.` });
+  /** Grafton's form with the book filled in. The numbers are the form's own fields. Audience and contact details stay empty for the reader. */
+  const graftonForm = (book, format) => `${ASK.grafton}?${new URLSearchParams({
+    usp: 'pp_url', 'entry.1701287182': plainTitle(book), 'entry.1246225463': book.author || '',
+    'entry.1758385271': { print: 'Book', ebook: 'eBook', audiobook: 'Electronic Audiobook' }[format],
+    ...(/^\d+$/.test(book.id) ? { 'entry.905337895': `https://www.goodreads.com/book/show/${book.id}` } : {}),
+  })}`;
+  const asking = new Set(); // books whose box is open: pages draw again and again, and it has to stay open
+  const plainTitle = (book) => book.title.replace(/\s*\([^()]*#[^()]*\)\s*$/, '');
+  /** Opens the libraries' own suggestion pages. Nothing is sent: the reader presses Submit there. `formats` are the ones no library has. */
+  function askToBuy(book, libby = [], formats = ['print', 'ebook', 'audiobook']) {
+    const words = [plainTitle(book), book.author].filter(Boolean).join(' by ');
+    const note = el('small', { role: 'status' });
     const copying = (href, text) => Object.assign(link(href, text), { onclick: () => {
       navigator.clipboard.writeText(words).then(() => { note.textContent = `Copied: ${words}`; }, () => { note.textContent = `Copy this yourself: ${words}`; });
     } });
-    const box = el('div', { hidden: true, className: 'ask' },
-      el('div', {}, copying(ASK.grafton, 'Grafton’s suggestion form')), el('div', {}, copying(ASK.boston, 'Boston’s suggestion page'), ' (sign in, up to 20 a month)'),
+    const box = el('div', { hidden: !asking.has(words), className: 'ask' },
+      el('div', {}, 'Grafton’s form, filled in: ', formats.flatMap((f, i) => [i ? ' or ' : '', link(graftonForm(book, f), { print: 'print book', ebook: 'ebook', audiobook: 'audiobook' }[f])])),
+      el('small', { textContent: 'Choose the audience there, add your contact details if you want the hold, and press Submit.' }),
+      el('div', {}, copying(ASK.boston, 'Boston’s suggestion page'), ' (sign in, then paste the title: it is copied)'),
       libby.map(({ name, url }) => el('div', {}, link(url, `Search ${name} in Libby`))),
       libby.length ? el('small', { textContent: 'Ebook or audiobook: at the end of Libby’s results tap “deep search”, then “Notify Me”.' }) : null, note);
-    const button = el('button', { type: 'button', textContent: 'Ask my library to buy it', ariaExpanded: 'false', onclick: () => { box.hidden = !box.hidden; button.ariaExpanded = String(!box.hidden); } });
+    const button = el('button', { type: 'button', textContent: 'Ask my library to buy it', ariaExpanded: String(asking.has(words)), onclick: () => { box.hidden = !box.hidden; if (box.hidden) asking.delete(words); else asking.add(words); button.ariaExpanded = String(!box.hidden); } });
     return el('div', {}, button, box);
   }
   const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -215,7 +225,10 @@ globalThis.stlUi = (() => {
     const keep = (view) => { answer.plan = view; };
     if (answer.plan) { if (answer.plan.id !== guide.shown) list.push(planBox(answer.plan, keep)); }
     else if (both) list.push(el('div', { className: 'together' }, el('p', {}, el('b', { textContent: both.when }), both.how ? el('small', { textContent: both.how }) : null), planButton(answer, pair, keep)));
-    if (answer.kind === 'missing') list.push(el('p', {}, el('span', { className: 'no', textContent: 'Not found at your libraries' })), askToBuy(answer));
+    if (answer.kind === 'missing') list.push(el('p', {}, el('span', { className: 'no', textContent: 'Not found at your libraries' })));
+    // Grafton's form is for what the library does not own. Print that was not checked may be missing, so it stays on offer.
+    const lacking = answer.kind === 'unchecked' ? [] : ['print', 'ebook', 'audiobook'].filter((f) => f === 'print' ? !answer.print?.found && !answer.onShelf && !answer.editions.some((e) => e.format === f) : !answer.editions.some((e) => e.format === f));
+    if (lacking.length) list.push(askToBuy(answer, [], lacking));
     if (answer.title) list.push(el('p', {}, hoopla(answer)));
     return list;
   }

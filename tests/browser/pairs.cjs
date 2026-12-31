@@ -35,6 +35,7 @@ const DAY = 86400e3;
   ok('the side panel opens with it', side === 1, side);
   // Goodreads changes its page all the time, and each change draws the answer again
   for (let i = 0; i < 4; i++) { await g.evaluate(() => document.body.append(document.createElement('p'))); await g.waitForTimeout(700); } ok('the plan stays when the page draws again', await wait(g, H, /Step 1 of 3/));
+  await g.click(`${H} >> text=Ask my library to buy it`); await g.evaluate(() => document.body.append(document.createElement('p'))); await g.waitForTimeout(900); ok('ask to buy: only what is missing, and it stays open', await g.locator(`${H} >> text=print book`).isVisible() && !await g.locator(`${H} .ask a:text-is("ebook")`).count()); await g.click(`${H} >> text=Ask my library to buy it`);
   const panel = await open(app.replace('app.html', 'panel.html')); await panel.setViewportSize({ width: 380, height: 800 }); ok('the panel has the same step on top', await wait(panel, '#root', /To do now.*Moon Soup.*Step 1 of 3/)); await panel.screenshot({ path: '/tmp/e2e/shots/pair-panel.png' });
   await g.click(`${H} >> text=I placed it. Next step`); ok('step 2 in both places', await wait(g, H, /✓ Place the audiobook hold.*Step 2 of 3.*Place the ebook hold/) && await wait(panel, '#root', /Step 2 of 3/));
   await panel.click('#root >> text=Back one step'); ok('one step back', await wait(panel, '#root', /Step 1 of 3/) && await wait(g, H, /Step 1 of 3/));

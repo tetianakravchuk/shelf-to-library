@@ -24,6 +24,21 @@ export function combine(book, formats, { libraries, branch }, saved) {
   return { editions, print, onShelf, kind };
 }
 
+/**
+ * Can a book be had right now as an ebook and in print? 'same': at one library. 'apart': the ebook at one, print at another.
+ * 'maybe': the ebook is free, and the slow print catalog still has to be asked. shelf is 'yes', 'no' or 'ask'.
+ */
+export function bothWays({ editions }, slowLibrary, shelf) {
+  const free = (format) => editions.filter((e) => e.available && e.format === format).map((e) => e.library.key);
+  const ebooks = free('ebook');
+  const prints = free('print');
+  if (slowLibrary && shelf === 'yes') prints.push(slowLibrary.key);
+  if (!ebooks.length) return '';
+  if (prints.some((key) => ebooks.includes(key))) return 'same';
+  if (prints.length) return 'apart';
+  return slowLibrary && shelf === 'ask' ? 'maybe' : '';
+}
+
 const byText = (get) => (a, b) => get(a).localeCompare(get(b));
 const wait = (row) => row.onShelf ? 0 : row.editions[0]?.waitDays ?? Infinity;
 const ORDERS = {

@@ -1,7 +1,7 @@
 import { parseGoodreadsUser, fetchShelf, findOwnId, SignInNeeded } from './lib/goodreads.js';
 import { findLibraries, checkBook, lookUpBook, fetchSeries, libbySearchUrl, settleLibrary, hasPrintCatalog, PRINT_PARTNERS, printSearchUrl, toddlerUrl, catalogOrdersUrl, HttpError } from './lib/libraries.js';
 import { normalize, stripSeries } from './lib/match.js';
-import { combine, isFresh, PRINT_FRESH_MS, sortRows } from './lib/answers.js';
+import { bothWays, combine, isFresh, PRINT_FRESH_MS, sortRows } from './lib/answers.js';
 import { addDays, dayName, googleCalendarUrl, icsFile, isoDate, thisWeek, whatToDo } from './lib/calendar.js';
 import { endingPauses, FAMILY, guessPerson, LIBBY_ACCESS, LIBBY_SHELF, newItems, resumeId, resumeReminder, skipKey } from './lib/libby.js';
 import { furthestRead, listText, parseList } from './lib/lists.js';
@@ -285,10 +285,10 @@ async function checkPrintFor(books) {
   }
 }
 
-function showPrintActions(rows) {
+function showPrintActions(rows, any) {
   const library = printLibrary();
   const todo = library ? rows.filter(needsPrint).map((r) => r.book) : [];
-  $('print-actions').replaceChildren(...!library || !rows.length ? [] : state.printing
+  $('print-actions').replaceChildren(...!library || !(state.printing ? any : rows.length) ? [] : state.printing
     ? [el('button', { textContent: 'Stop print check', onclick: () => { state.printRun++; state.printing = false; status('Print check stopped. Finished books are saved.'); showBooks(); } })]
     : todo.length
       ? [el('button', { textContent: `Check print for ${todo.length > BATCH ? `the next ${BATCH} of ${todo.length} books` : plural(todo.length, 'book')} (about ${duration(Math.min(todo.length, BATCH) * PACE_MS)})`, onclick: () => checkPrintFor(todo.slice(0, BATCH)) }),
@@ -299,14 +299,14 @@ function showPrintActions(rows) {
 // Books
 
 /** With a format or a library chosen, a book counts as available only if it is available that way. */
-function rowsFor(people, { format = '', library = '' } = {}) {
+function rowsFor(people, { format = '', library = '', formats: wanted } = {}) {
   const libraries = state.libraries.filter((l) => !library || libraryId(l) === library);
   const rows = new Map();
   for (const p of people) {
     for (const book of state.books[p.id] || []) {
       const row = rows.get(book.id) || { book, people: [], formats: new Set() };
       row.people.push(p);
-      p.formats.forEach((f) => row.formats.add(f));
+      (wanted || p.formats).forEach((f) => row.formats.add(f));
       rows.set(book.id, row);
     }
   }
@@ -318,14 +318,40 @@ function rowsFor(people, { format = '', library = '' } = {}) {
 
 const coversPrint = (l) => l.system !== 'overdrive' || hasPrintCatalog(l) || l.key in PRINT_PARTNERS;
 
-const FILTERS = { available: 'Available now', waitlist: 'Waitlist', missing: 'Not found', unchecked: 'Not checked', all: 'All' };
+const FILTERS = { available: 'Available now', both: 'Ebook + print', waitlist: 'Waitlist', missing: 'Not found', unchecked: 'Not checked', all: 'All' };
+
+/** Books to have as an ebook and in print at the same time, whatever formats a person's list asks for. */
+const BOTH = ['ebook', 'print'];
+const BOTH_GROUPS = { same: 'Ebook and print at the same library', apart: 'Ebook at one library, print at another', maybe: 'Ebook free now, print still to check' };
+
+function bothRows(people, library) {
+  return rowsFor(people, { library, formats: BOTH }).flatMap((row) => {
+    const slow = row.elsewhere ? null : printLibrary();
+    const both = bothWays(row, slow, slow && needsPrint(row) ? 'ask' : row.onShelf ? 'yes' : 'no');
+    return both ? [{ ...row, both, editions: row.editions.filter((e) => e.available).sort((a, b) => a.format.localeCompare(b.format)) }] : [];
+  });
+}
+
+function showBoth(rows, library) {
+  const groups = Object.keys(BOTH_GROUPS).map((id) => [id, rows.filter((r) => r.both === id)]);
+  if (state.order === 'wait') for (const [, group] of groups) group.sort((a, b) => b.onShelf - a.onShelf); // print in the own catalog is closer
+  const blind = state.libraries.filter((l) => (!library || libraryId(l) === library) && !coversPrint(l)).map((l) => l.name);
+  $('books').replaceChildren(
+    ...groups.filter(([, group]) => group.length).flatMap(([id, group]) => [
+      el('li', { className: 'month' }, el('h3', { textContent: BOTH_GROUPS[id] }), el('small', { textContent: plural(group.length, 'book') })),
+      ...group.map((row) => bookRow(row))]),
+    ...(rows.length ? [] : [el('p', { textContent: state.find ? 'No book here matches that.' : 'No book is free as an ebook and in print right now.' })]),
+    ...(blind.length ? [el('p', {}, el('small', { textContent: `Print at ${blind.join(' and ')} can’t be checked here, so a print copy there does not show.` }))] : []));
+}
 
 function showBooks() {
   showQuick();
   const choice = { format: $('only-format').value, library: $('only-library').value };
   const rows = rowsFor(activePeople(), choice);
+  const both = bothRows(activePeople(), choice.library);
+  $('only-format').hidden = state.filter === 'both';
   $('books-section').hidden = !rows.length;
-  const count = (f) => f === 'all' ? rows.length : rows.filter((r) => r.kind === f).length;
+  const count = (f) => f === 'both' ? both.filter((r) => r.both !== 'maybe').length : f === 'all' ? rows.length : rows.filter((r) => r.kind === f).length;
   $('books-title').textContent = everyone() ? 'Everyone’s books' : `${whose(person())} books`;
   $('filters').replaceChildren(...Object.entries(FILTERS)
     .filter(([f]) => f !== 'unchecked' || count(f) || state.filter === f)
@@ -334,9 +360,10 @@ function showBooks() {
       onclick: () => { state.filter = f; showBooks(); },
     })));
   const words = normalize(state.find);
-  const visible = sortRows(rows.filter((r) => (state.filter === 'all' || r.kind === state.filter)
+  const visible = sortRows((state.filter === 'both' ? both : rows).filter((r) => (['all', 'both'].includes(state.filter) || r.kind === state.filter)
     && (!words || normalize(`x ${r.book.title} ${r.book.author}`).includes(words))), state.order);
-  showPrintActions(visible);
+  showPrintActions(state.filter === 'both' ? [...visible].sort((a, b) => (b.both === 'maybe') - (a.both === 'maybe')) : visible, rows.length);
+  if (state.filter === 'both') return showBoth(visible, choice.library);
   $('books').replaceChildren(...visible.map((row) => bookRow(row)));
   const chosen = state.libraries.find((l) => libraryId(l) === choice.library);
   if (choice.format === 'print' && chosen && !coversPrint(chosen)) {
@@ -371,7 +398,8 @@ function printLine(row) {
   const url = printSearchUrl(book, library, onShelf ? state.branch : '');
   const place = state.branch || library.name;
   const everywhere = print?.found ? [print.copies && `${print.copies === 1 ? '1 copy' : `${print.copies} copies`} in ${library.name}`, print.holds && plural(print.holds, 'hold')].filter(Boolean).join(', ') : '';
-  const [label, look, note] = !print ? ['print', '', '']
+  const [label, look, note] = !print ? ['print', '', 'not checked yet']
+    : row.both === 'maybe' ? ['print', '', `${print.found ? onShelf ? 'on the shelf' : 'checked out' : 'not on the shelf'} on ${new Date(print.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, check again`]
     : onShelf ? ['print: on the shelf', 'yes', everywhere]
       : print.found ? ['print: checked out', 'wait', everywhere]
         : ['print', '', state.branch ? 'not on the shelf there; other branches may have it' : 'not found'];

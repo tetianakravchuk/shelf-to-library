@@ -5,6 +5,7 @@ import { titleMatches, authorMatches, surname } from '../extension/lib/match.js'
 import { parseGoodreadsUser, flipName } from '../extension/lib/goodreads.js';
 import { parseLibraryLink, readOverdrive, readBiblioCommons, bestPerFormat, guessWait, upgradeUrl, printSearchUrl } from '../extension/lib/libraries.js';
 import { parseList, parseLine, seriesFromTitle, furthestRead } from '../extension/lib/lists.js';
+import { bothWays } from '../extension/lib/answers.js';
 import { alertText } from '../extension/lib/alerts.js';
 import { googleCalendarUrl, icsFile, addDays } from '../extension/lib/calendar.js';
 
@@ -431,4 +432,18 @@ test('coming soon: books of one series that share the words before a colon stay 
   assert.deepEqual(first.items.map((i) => [i.title, i.editions.length]), [['Otter: Boats', 1], ['Otter: Trains', 1], ['Reeds: A Novel', 2]]);
   const again = await findComing({ ...ask, before: { ...first, items: first.items.map((i) => ({ ...i })) } });
   assert.deepEqual([again.items.map((i) => i.key), again.news.length], [first.items.map((i) => i.key), 0]);
+});
+
+test('ebook and print at the same time', () => {
+  const [a, b] = [{ key: 'a' }, { key: 'b' }];
+  const e = (format, library, available = true) => ({ format, library, available });
+  assert.equal(bothWays({ editions: [e('ebook', a), e('print', a)] }), 'same');
+  assert.equal(bothWays({ editions: [e('ebook', a), e('print', b)] }), 'apart');
+  assert.equal(bothWays({ editions: [e('ebook', b), e('ebook', a), e('print', b)] }, a, 'no'), 'same');
+  assert.equal(bothWays({ editions: [e('ebook', a), e('print', b)] }, a, 'yes'), 'same');
+  assert.equal(bothWays({ editions: [e('ebook', b)] }, a, 'yes'), 'apart');
+  assert.equal(bothWays({ editions: [e('ebook', a)] }, a, 'ask'), 'maybe');
+  assert.equal(bothWays({ editions: [e('ebook', a)] }, a, 'no'), '');
+  assert.equal(bothWays({ editions: [e('ebook', a, false), e('print', a)] }, a, 'yes'), '');
+  assert.equal(bothWays({ editions: [e('audiobook', a), e('print', a)] }), '');
 });

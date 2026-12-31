@@ -8,6 +8,7 @@ import { isNoveList, isStore, NOVELIST, STORES } from './lib/sites.js';
 import { fetchNewest, fetchShelf, findOwnId, parseGoodreadsUser } from './lib/goodreads.js';
 import { findComing, isUpcoming, monthAlert, nextMonth, soonAlert } from './lib/soon.js';
 import { isoDate } from './lib/calendar.js';
+import { learn, markDone, pairAlert, planFor, readPlan, toTell, viewPlan } from './lib/pairs.js';
 import { normalize } from './lib/match.js';
 import { alertText, findNewlyAvailable } from './lib/alerts.js';
 
@@ -85,12 +86,55 @@ async function takeShelf(shelf) {
     libby: { at: Date.now(), items, unread }, libbySkipped: skipped,
     ...(JSON.stringify(holds) === JSON.stringify(state.holds) ? {} : { holds }),
   });
+  const pairs = await changePairs((plans) => plans.map((p) => learn(p, { at: Date.now(), items })));
+  const steps = pairs.map((p) => viewPlan(p, { at: Date.now(), items })).filter((v) => v.due);
   const news = newItems(items, holds, skipped);
   const waiting = news.filter((item) => item.kind === 'estimate').length;
   const { pauseSeen = [] } = await chrome.storage.local.get('pauseSeen');
   const ending = endingPauses(items, isoDate(new Date()), PAUSE_NOTE_DAYS).filter((i) => !pauseSeen.includes(i.id));
-  return { signedIn, readable, changed, unread, waiting, deadlines: news.length - waiting, paused: { ending: ending.length, first: ending[0]?.date } };
+  return { signedIn, readable, changed, unread, steps, waiting, deadlines: news.length - waiting, paused: { ending: ending.length, first: ending[0]?.date } };
 }
+// Plans for an ebook and an audiobook together
+
+const loadPairs = async () => (await chrome.storage.local.get({ pairs: [] })).pairs;
+/** What Libby showed last, while the reader lets the extension read it. */
+const lastLibby = async () => await chrome.permissions.contains(LIBBY_ACCESS) ? (await chrome.storage.local.get('libby')).libby || null : null;
+
+let pairWork = Promise.resolve();
+/** One change at a time, so that two pages do not undo each other's. */
+function changePairs(change) {
+  const run = pairWork.then(async () => {
+    const before = await loadPairs();
+    const after = await change(before);
+    if (JSON.stringify(after) !== JSON.stringify(before)) await chrome.storage.local.set({ pairs: after });
+    return after;
+  });
+  pairWork = run.catch(() => {});
+  return run;
+}
+
+async function changePair({ type, id, flag, date, plan }) {
+  const libby = await lastLibby();
+  const made = type === 'pair-save' ? readPlan(plan || {}) : null;
+  if (type === 'pair-save' && !made) return null;
+  const key = made?.id || String(id);
+  const plans = await changePairs((all) => made ? [...all.filter((p) => p.id !== key), made]
+    : type === 'pair-stop' ? all.filter((p) => p.id !== key)
+      : all.map((p) => p.id !== key ? p : type === 'pair-done' ? markDone(p, flag, libby) : { ...p, calendar: String(date).slice(0, 10) }));
+  const found = plans.find((p) => p.id === key);
+  return found ? viewPlan(found, libby) : null;
+}
+
+/** An alert when a plan needs the reader: restart the paused hold, or a step that is still open. */
+async function pairReminders() {
+  const { alerts } = await loadState();
+  if (!alerts) return;
+  const libby = await lastLibby();
+  let news = [];
+  await changePairs((plans) => { const told = toTell(plans, libby); news = told.news; return told.plans; });
+  if (news.length) await chrome.notifications.create('pairs', { type: 'basic', iconUrl: 'icons/128.png', ...pairAlert(news) });
+}
+
 const PAUSE_NOTE_DAYS = 45; // the note on Libby comes earlier than the alert, since the reader is there already
 
 /** The note was read. It comes back for holds that get near their end later. */
@@ -199,9 +243,9 @@ async function pauseReminders() {
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name !== DAILY) return;
-  for (const job of [dailyCheck, pauseReminders, checkSoon, monthlyPreview]) await job().catch(() => { /* one that fails must not stop the others */ });
+  for (const job of [dailyCheck, pairReminders, pauseReminders, checkSoon, monthlyPreview]) await job().catch(() => { /* one that fails must not stop the others */ });
 });
-const NOTE_PAGES = { soon: '?soon=1', month: '?soon=1', pauses: '?pauses=1' };
+const NOTE_PAGES = { soon: '?soon=1', month: '?soon=1', pauses: '?pauses=1', pairs: '?dates=1' };
 chrome.notifications.onClicked.addListener((id) => { chrome.notifications.clear(id); openApp(NOTE_PAGES[id] || '?news=1'); });
 
 /** The one book of a bookstore page. */
@@ -221,6 +265,7 @@ async function checkBooks(books, ask, again) {
   const saved = await chrome.storage.local.get(books.flatMap((book) => [
     ...state.libraries.map((l) => lookupKey(l, book)), ...(catalog ? [printKey(catalog, state.branch, book)] : []),
   ]));
+  const [plans, libby] = await Promise.all([loadPairs(), lastLibby()]);
   let failed = 0;
   let refused = false;
   if (ask) {
@@ -243,7 +288,9 @@ async function checkBooks(books, ask, again) {
     books: books.map((book) => {
       const { editions, print, onShelf, kind } = combine(book, formats, state, saved);
       const answers = state.libraries.map((l) => saved[lookupKey(l, book)]);
+      const plan = planFor(plans, editions.map((e) => e.url));
       return {
+        plan: plan && !plan.done ? viewPlan(plan, libby) : null,
         id: book.id, title: book.title, author: book.author, kind, onShelf, branch: state.branch,
         fresh: answers.every(isFresh), at: Math.min(...answers.filter(Boolean).map((a) => a.at)),
         print: print && { found: print.found, copies: print.copies, holds: print.holds, stale: !(Date.now() - print.at < PRINT_FRESH_MS) },
@@ -322,6 +369,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     checkBooks(parseList(String(message.text)).slice(0, 1), true, false).then(reply, () => reply(null));
     return true;
   }
+  if (['pair-save', 'pair-done', 'pair-stop', 'pair-calendar'].includes(message.type)) { changePair(message).then(reply, () => reply(null)); return true; }
   if (message.type === 'find-libraries') { findLibraries(String(message.text)).then(reply, () => reply(null)); return true; }
   if (message.type === 'add-library') { addLibrary(message.library).then(reply, () => reply('That did not work. Try again.')); return true; }
   if (message.type === 'count' && sender.tab) {

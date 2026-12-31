@@ -10,7 +10,7 @@ export function addDays(iso, days) {
 
 const compact = (iso) => iso.replaceAll('-', '');
 
-const TITLES = { estimate: 'Library hold may be ready', pickup: 'Pick up or borrow by today', due: 'Due back today', resume: 'Restart your paused Libby hold', release: 'Out today' };
+const TITLES = { estimate: 'Library hold may be ready', pickup: 'Pick up or borrow by today', due: 'Due back today', resume: 'Restart your paused Libby hold', take: 'Borrow in Libby', release: 'Out today' };
 
 export const eventTitle = (hold) => `${hold.libby && hold.kind === 'due' ? 'Libby loan ends today' : TITLES[hold.kind]}: ${hold.title}${hold.person ? ` (${hold.person})` : ''}`;
 
@@ -74,7 +74,7 @@ export function icsFile(holds, now = new Date()) {
 }
 
 /** What to do about a date, in a few words. Libby books go back by themselves, so nobody has to return them. */
-export const whatToDo = (hold) => hold.kind === 'due' ? (hold.libby ? 'Loan ends' : 'Take back') : hold.kind === 'resume' ? 'Restart hold in Libby' : hold.kind === 'pickup' ? (hold.libby ? 'Borrow in Libby by' : 'Pick up by') : 'May be ready';
+export const whatToDo = (hold) => hold.kind === 'due' ? (hold.libby ? 'Loan ends' : 'Take back') : hold.kind === 'resume' ? 'Restart hold in Libby' : hold.kind === 'take' ? 'Borrow in Libby' : hold.kind === 'pickup' ? (hold.libby ? 'Borrow in Libby by' : 'Pick up by') : 'May be ready';
 
 /** The coming seven days, and anything overdue. Past guesses and ended Libby loans need nothing, so they are left out. */
 export function thisWeek(holds, today = isoDate(new Date())) {

@@ -64,6 +64,9 @@ globalThis.stlUi = (() => {
   }
   /** A day while it is near, only the month when it is far off: the estimates are not better than that. */
   const around = ({ day, days }) => `around ${new Date(day).toLocaleDateString('en-US', days > 60 ? { month: 'long', year: 'numeric' } : { month: 'short', day: 'numeric' })}`;
+  /** How long before the slower one the paused hold is restarted. First in line still means waiting for a copy to come back, and with few copies that takes longer. */
+  const leadOf = (e) => Math.min(14, Math.max(7, Math.ceil(21 / (e.copies || 3))));
+  const inOrder = (t) => t.ebook.day >= t.audiobook.day ? [t.ebook, t.audiobook] : [t.audiobook, t.ebook];
   /** The prediction in words: when, and what to do with each format. */
   function togetherText(t, now = Date.now()) {
     if (!t) return null;
@@ -75,14 +78,55 @@ globalThis.stlUi = (() => {
     }
     if (t.unknown) return { when: 'Can’t predict when the ebook and audiobook will be free together', how: `Libby gives no wait estimate for the ${t.unknown.join(' or the ')}.` };
     if (t.now) return { when: `Ebook and audiobook are both free now: ${where(t)}`, how: '' };
-    const [slow, fast] = t.ebook.day >= t.audiobook.day ? [t.ebook, t.audiobook] : [t.audiobook, t.ebook];
+    const [slow, fast] = inOrder(t);
     const gap = Math.round((slow.day - fast.day) / DAY);
     const how = fast.sure ? `Place the ${slow.e.format} hold at ${at(slow.e)} now. The ${fast.e.format} is free today at ${at(fast.e)}: borrow it when the ${slow.e.format} arrives.`
-      : gap <= 7 ? (t.one ? `Place both holds at ${at(slow.e)} now.` : `Place both holds now: ebook at ${at(t.ebook.e)}, audiobook at ${at(t.audiobook.e)}.`)
-        : `Place the ${slow.e.format} hold at ${at(slow.e)} now. When it is ${waitText({ waitDays: Math.round((fast.day - now) / DAY) })} away, place the ${fast.e.format} hold at ${at(fast.e)}.`;
+      : gap <= leadOf(fast.e) ? (t.one ? `Place both holds at ${at(slow.e)} now.` : `Place both holds now: ebook at ${at(t.ebook.e)}, audiobook at ${at(t.audiobook.e)}.`)
+        : `${t.one ? `Place both holds at ${at(slow.e)} today` : `Place both holds today: ebook at ${at(t.ebook.e)}, audiobook at ${at(t.audiobook.e)}`}. Pause the ${fast.e.format} hold, which would come about ${waitText({ waitDays: gap }).replace('about ', '')} too early. It keeps its place in line until you restart it.`;
     return { when: `Estimate: ebook and audiobook together ${around(t)}`, how: how + (t.single ? ` Both at ${t.single.library}: ${around(t.single)}.` : '') };
   }
   const send = (message) => chrome.runtime.sendMessage(message);
+
+  /** What the extension should remember about this pair, or null when there is nothing to plan. */
+  function planOf(book, t) {
+    if (!t?.day || t.now || t.ebook.e.maybe || t.audiobook.e.maybe) return null;
+    const [slow, fast] = inOrder(t);
+    if (![slow, fast].every(({ e }) => /^https:\/\/libbyapp\.com\/.*\/page-1\/\d+$/.test(e.url))) return null;
+    const iso = (day) => { const d = new Date(day); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-'); };
+    const side = ({ e, day, sure }) => ({ format: e.format, library: at(e), url: e.url, ready: iso(day), free: sure });
+    const lead = leadOf(fast.e);
+    return { title: book.title.replace(/\s*\([^()]*#[^()]*\)\s*$/, ''), author: book.author, slow: side(slow), fast: side(fast), lead, pause: !fast.sure && Math.round((slow.day - fast.day) / DAY) > lead };
+  }
+
+  /** A saved plan: the next step, its links, and a button to say it is done. `onChange` hears about each change. */
+  function planBox(view, onChange = () => {}) {
+    const box = el('div', { className: 'plan', role: 'status' });
+    const draw = (v) => {
+      if (!v) return box.replaceChildren(el('small', { textContent: 'That did not work. Reload the page and try again.' }));
+      const change = async (message) => { try { draw(await send(message)); } catch { return draw(null); } onChange(); };
+      const { button, calendar } = v;
+      const add = calendar && !calendar.added ? Object.assign(link(calendar.url, `Add ${calendar.entry.kind === 'take' ? '' : 'the restart '}to Google Calendar`), { onclick: () => { setTimeout(() => change({ type: 'pair-calendar', id: v.id, date: calendar.date }), 300); } }) : null;
+      box.replaceChildren(...[v.when && el('b', { textContent: v.when }), el('div', { className: v.due ? 'step' : '', textContent: v.text }), v.then && el('small', { textContent: v.then }), calendar?.note && el('small', { textContent: calendar.note }),
+        el('div', { className: 'do' }, v.links.map(({ url, text }) => link(url, text)), add, button ? el('button', { type: 'button', textContent: button.text, onclick: () => change({ type: 'pair-done', id: v.id, flag: button.flag }) }) : null)].filter(Boolean));
+    };
+    draw(view);
+    return box;
+  }
+
+  /** "Remind me" under a prediction. After the press, the saved plan stands there with today's steps. */
+  function planButton(book, t, onChange) {
+    const plan = planOf(book, t);
+    if (!plan) return null;
+    const button = el('button', { type: 'button', textContent: 'Remind me what to do and when', onclick: async () => {
+      button.disabled = true;
+      try {
+        const view = await send({ type: 'pair-save', plan });
+        (button.closest('.together') || button).replaceWith(planBox(view, onChange));
+        onChange?.();
+      } catch { button.disabled = false; }
+    } });
+    return button;
+  }
   const FORMAT = { print: 'Print', ebook: 'Ebook', audiobook: 'Audiobook' };
 
   const STYLE = `
@@ -99,6 +143,7 @@ globalThis.stlUi = (() => {
     .find li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 0; } .find small { display: block; }
     .find ul { max-height: 220px; overflow: auto; }
     .books li { border-top: 1px solid #dce1dd; padding: 8px 0; } .books b { font-weight: 600; } .books small { display: block; }
+    .plan { border-left: 3px solid #1f6b4a; padding: 2px 0 2px 10px; margin: 6px 0; } .plan b, .plan small { display: block; } .plan .do { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-top: 4px; }
     .together b { font-weight: 600; }
     .yes, .wait, .no { display: inline-block; border-radius: 5px; padding: 0 6px; font-weight: 600; font-size: 12px; }
     .yes { background: #dcf1e5; color: #14512f; } .wait { background: #fbeccb; color: #674700; } .no { background: #e9ecea; color: #4d5852; }`;
@@ -143,8 +188,10 @@ globalThis.stlUi = (() => {
       const catalog = line(look, label, branch || printLibrary, link(answer.printUrl, 'Open catalog'), note);
       if (onShelf) list.unshift(catalog); else list.push(catalog);
     }
-    const both = togetherText(together(answer.editions, answer.at));
-    if (both) list.push(el('p', { className: 'together' }, el('b', { textContent: both.when }), both.how ? el('small', { textContent: both.how }) : null));
+    const pair = together(answer.editions, answer.at);
+    const both = togetherText(pair);
+    if (answer.plan) list.push(planBox(answer.plan));
+    else if (both) list.push(el('div', { className: 'together' }, el('p', {}, el('b', { textContent: both.when }), both.how ? el('small', { textContent: both.how }) : null), planButton(answer, pair)));
     if (answer.kind === 'missing') list.push(el('p', {}, el('span', { className: 'no', textContent: 'Not found at your libraries' })), askToBuy(answer));
     if (answer.title) list.push(el('p', {}, hoopla(answer)));
     return list;
@@ -233,5 +280,5 @@ globalThis.stlUi = (() => {
     }
   }
 
-  return { el, link, hoopla, askToBuy, count, waitText, stock, MAYBE, together, togetherText, send, STYLE, chooser, lines, Checker };
+  return { el, link, hoopla, askToBuy, count, waitText, stock, MAYBE, together, togetherText, planOf, planBox, planButton, send, STYLE, chooser, lines, Checker };
 })();

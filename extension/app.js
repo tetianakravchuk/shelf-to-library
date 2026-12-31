@@ -7,6 +7,7 @@ import { endingPauses, FAMILY, guessPerson, LIBBY_ACCESS, LIBBY_SHELF, newItems,
 import { furthestRead, listText, parseList } from './lib/lists.js';
 import { atCatalogPace, BATCH, branchExists, CatalogRefused, checkPrint, PACE_MS } from './lib/print.js';
 import { digitalFits, digitalOrders, groupOrders, orderCatalog, printOrders, printOrdersUrl, sortOrders } from './lib/onorder.js';
+import { planFor, viewPlan } from './lib/pairs.js';
 import { NOVELIST, STORES } from './lib/sites.js';
 import { favoriteAuthors, MAX_AUTHORS, monthName, nextMonth, perCopy, shortestLines } from './lib/soon.js';
 import { BRANCHES } from './lib/branches.js';
@@ -361,7 +362,9 @@ function showListen(rows, all) {
 function togetherLine(row) {
   const pair = LISTEN.every((f) => row.formats.has(f)) && (row.pair || stlUi.together(row.editions));
   const text = pair && (row.pair ? ['try', 'later', 'unknown'].includes(row.both) : !pair.now && !pair.unknown) && stlUi.togetherText(pair);
-  return text ? el('p', { className: 'together' }, el('b', { textContent: text.when }), el('small', { textContent: text.how })) : null;
+  const plan = planFor(pairs, row.editions.map((e) => e.url));
+  if (plan && !plan.done) return stlUi.planBox(viewPlan(plan, libby.on ? libby.found : null));
+  return text ? el('div', { className: 'together' }, el('b', { textContent: text.when }), el('small', { textContent: text.how }), stlUi.planButton(row.book, pair)) : null;
 }
 
 function showBoth(rows, library) {
@@ -650,8 +653,8 @@ const forCalendar = (hold) => ({ ...hold, person: state.profiles.length > 1 ? pe
 
 function showHolds() {
   const holds = [...state.holds].sort((a, b) => a.date.localeCompare(b.date));
-  $('ics').hidden = !holds.length;
-  badge('dates', thisWeek(state.holds).length, 'due this week');
+  $('ics').hidden = !holds.length && !viewPairs().some((v) => v.calendar);
+  countDates();
   const today = isoDate(new Date());
   $('holds').replaceChildren(...holds.map((hold) => {
     const update = (change) => setHolds(state.holds.map((h) => h.id === hold.id ? { ...h, ...change } : h));
@@ -698,7 +701,25 @@ function download(holds) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   sent(holds);
 }
-$('ics').onclick = () => download(state.holds);
+$('ics').onclick = () => download([...state.holds, ...viewPairs().flatMap((v) => v.calendar ? [v.calendar.entry] : [])]);
+
+// Plans for an ebook and an audiobook together
+
+let pairs = [];
+const viewPairs = () => pairs.map((p) => viewPlan(p, libby.on ? libby.found : null)).sort((a, b) => b.due - a.due || (a.date || '9').localeCompare(b.date || '9'));
+async function loadPairs() { ({ pairs = [] } = await chrome.storage.local.get('pairs')); }
+
+const countDates = () => badge('dates', thisWeek(state.holds).length + viewPairs().filter((v) => v.due).length, 'due this week');
+
+function showPairs() {
+  const views = viewPairs();
+  countDates();
+  $('pairs').hidden = !views.length;
+  $('pairs-note').textContent = libby.on ? 'Dates follow your real place in line each time you open Libby in this browser. Pausing and restarting happen in Libby, by you.'
+    : 'Dates are estimates from the day you made the plan. Turn on Libby dates below and they follow your real place in line.';
+  $('pair-list').replaceChildren(...views.map((v) => el('li', {}, el('div', {}, el('strong', { textContent: v.title }), el('small', { textContent: v.author }), stlUi.planBox(v)),
+    el('button', { className: 'quiet', textContent: ['done', 'gone'].includes(v.kind) ? 'Remove' : 'Stop this plan', ariaLabel: `Remove the plan for ${v.title}`, onclick: () => chrome.runtime.sendMessage({ type: 'pair-stop', id: v.id }) }))));
+}
 
 // Dates from Libby
 
@@ -771,6 +792,7 @@ const realPeople = () => state.profiles.filter((p) => !p.guest);
 
 function showLibby() {
   showPauses();
+  showPairs();
   const card = $('libby');
   if (!libby.on) {
     return card.replaceChildren(
@@ -1350,6 +1372,7 @@ function render() {
 await dropOldAnswers();
 await loadAnswers();
 await loadLibby();
+await loadPairs();
 await loadSoon();
 
 // Opened from someone's Goodreads page: show that person without saving them.
@@ -1392,6 +1415,7 @@ chrome.storage.onChanged.addListener((changes) => {
     if (key === 'libraries' && JSON.stringify(newValue) !== JSON.stringify(state.libraries)) { state.libraries = newValue || []; render(); }
     // Libby was opened in another tab.
     if (key === 'holds' && JSON.stringify(newValue) !== JSON.stringify(state.holds)) { state.holds = newValue || []; showHolds(); showLibby(); }
+    if (key === 'pairs') loadPairs().then(() => { showPairs(); showHolds(); showBooks(); });
     if (key === 'soon' && !soon.busy) loadSoon().then(showSoon);
     if (key === 'libby' && JSON.stringify(newValue?.items) !== JSON.stringify(libby.found?.items)) loadLibby().then(showLibby);
   }

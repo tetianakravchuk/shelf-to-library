@@ -461,7 +461,7 @@ test('ebook and audiobook together: day, libraries and what to do', async () => 
   assert.match(say(e('ebook', 'A', 0), e('audiobook', 'B', 0)), /both free now: ebook at A, audiobook at B/);
   assert.match(say(e('ebook', 'A', 27), e('audiobook', 'A', 0)), /^Estimate: .*around Jan 28. Place the ebook hold at A now. The audiobook is free today at A: borrow it when the ebook arrives/);
   assert.match(say(e('ebook', 'A', 30), e('audiobook', 'A', 28)), /Jan 31. Place both holds at A now/);
-  assert.match(say(e('ebook', 'A', 30), e('audiobook', 'B', 10), e('audiobook', 'A', 40)), /Jan 31. Place the ebook hold at A now. When it is about 10 days away, place the audiobook hold at B. Both at A: around Feb 10/);
+  assert.match(say(e('ebook', 'A', 30), e('audiobook', 'B', 10), e('audiobook', 'A', 40)), /Jan 31. Place both holds today: ebook at A, audiobook at B. Pause the audiobook hold, which would come about 20 days too early. .*Both at A: around Feb 10/);
   assert.match(say(e('ebook', 'A', 30), e('audiobook', 'B', 5), e('audiobook', 'A', 25)), /Place both holds at A now/); // one library when it costs no time
   assert.match(say(e('ebook', 'A', 206), e('audiobook', 'B', 2)), /around July 2030/);
   assert.match(say(e('ebook', 'A', 210, { waitIsGuess: true }), e('audiobook', 'B', 2)), /Can’t predict.*no wait estimate for the ebook\./);
@@ -476,4 +476,69 @@ test('ebook and audiobook together: day, libraries and what to do', async () => 
   assert.ok(maybeFree({ format: 'ebook', available: true, free: 1, holds: 28 }) && !maybeFree({ format: 'ebook', available: true, free: 27, holds: 1 }) && !maybeFree({ format: 'ebook', available: false, free: 0, holds: 5 }) && !maybeFree({ format: 'ebook', available: true, free: null, holds: 0 }));
   assert.equal(say(e('ebook', 'A', 0, { language: 'en' }), e('audiobook', 'A', 0, { language: 'es' })), null);
   assert.match(say(e('ebook', 'A', 10, { at: now - 30 * 864e5 }), e('audiobook', 'A', 0)), /around Jan 2\./); // an old answer never gives a past day
+});
+
+// Ebook and audiobook together: plans
+
+const { readPlan, nextStep, viewPlan, markDone, learn, toTell } = await import('../extension/lib/pairs.js');
+const T0 = new Date(2027, 0, 4, 10).getTime();
+const day = (n) => { const d = new Date(2027, 0, 4 + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const libbyAt = (n, items) => ({ at: new Date(2027, 0, 4 + n, 12).getTime(), items });
+const lib = (id) => `https://libbyapp.com/library/x/everything/page-1/${id}`;
+const pairPlan = (more = {}) => readPlan({ title: 'Moon Soup', author: 'Maren Lark', slow: { format: 'audiobook', library: 'Town', url: lib(1), ready: day(203) }, fast: { format: 'ebook', library: 'Town', url: lib(2), ready: day(105) }, lead: 7, pause: true, ...more }, T0);
+const audio = (o) => ({ titleId: '1', library: 'Town', ...o });
+const ebook = (o) => ({ titleId: '2', library: 'Town', ...o });
+
+test('plan: from placing to restarting, without reading Libby', () => {
+  const plan = pairPlan();
+  const first = viewPlan(plan, null, day(0));
+  assert.equal(first.kind, 'place');
+  assert.match(first.text, /place both holds, then press Suspend on the ebook hold/);
+  assert.match(first.then, /to restart the ebook hold/);
+  assert.equal(first.calendar.date, day(196));
+  const placed = markDone(plan, 'placed', null, T0);
+  assert.deepEqual([nextStep(placed, null, day(10)).due, nextStep(placed, null, day(10)).date], [false, day(196)]);
+  assert.equal(nextStep(placed, null, day(196)).kind, 'restart');
+  assert.equal(nextStep(placed, null, day(196)).due, true);
+  assert.equal(nextStep(markDone(placed, 'restarted', null, new Date(2027, 6, 20).getTime()), null, day(198)).kind, 'wait');
+});
+
+test('plan: follows the real holds in Libby', () => {
+  const plan = pairPlan();
+  const kind = (n, items, p = { ...plan, placed: T0 }) => { const s = nextStep(p, libbyAt(n, items), day(n)); return `${s.kind}${s.due ? '!' : ''} ${s.date}`.trim(); };
+  assert.match(kind(1, [audio({ kind: 'estimate', date: day(201), waitDays: 200 }), ebook({ kind: 'estimate', date: day(101), waitDays: 100 })], plan), /^pause!/);
+  assert.equal(kind(1, [audio({ kind: 'estimate', date: day(151), waitDays: 150 }), ebook({ kind: 'paused', date: day(366), waitDays: 100 })]), `restart ${day(144)}`);
+  assert.match(kind(9, [audio({ kind: 'estimate', date: day(20), waitDays: 11 }), ebook({ kind: 'paused', date: day(366), waitDays: 30 })]), /^restart!/, 'the paused one still has a line before it');
+  assert.match(kind(9, [audio({ kind: 'pickup', date: day(12) }), ebook({ kind: 'paused', date: day(366), waitDays: 0 })]), /^restart!/);
+  assert.match(kind(9, [audio({ kind: 'estimate', date: day(80), waitDays: 71 }), ebook({ kind: 'pickup', date: day(12) })]), /^hold-back!/);
+  assert.match(kind(9, [audio({ kind: 'paused', date: day(366) }), ebook({ kind: 'paused', date: day(366) })]), /^restart-slow!/);
+  assert.match(kind(9, [audio({ kind: 'pickup', date: day(12) }), ebook({ kind: 'pickup', date: day(11) })]), /^borrow!/);
+  assert.equal(kind(9, [audio({ kind: 'due', date: day(20) }), ebook({ kind: 'due', date: day(20) })]), 'done');
+  assert.equal(kind(9, []), 'gone');
+  assert.match(kind(1, [audio({ kind: 'estimate', date: day(201), waitDays: 200 })], plan), /^place!/);
+  // the other one was paused: that one is restarted
+  const swapped = nextStep({ ...plan, placed: T0 }, libbyAt(1, [audio({ kind: 'paused', date: day(366), waitDays: 20 }), ebook({ kind: 'estimate', date: day(101), waitDays: 100 })]), day(1));
+  assert.deepEqual([swapped.fast.format, swapped.date], ['audiobook', day(94)]);
+});
+
+test('plan: a free one is borrowed later, and a year of pause is not overrun', () => {
+  const free = pairPlan({ fast: { format: 'ebook', library: 'Town', url: lib(2), ready: day(0), free: true }, pause: false });
+  assert.match(viewPlan(free, null, day(0)).text, /^Today: place the audiobook hold/);
+  assert.equal(viewPlan({ ...free, placed: T0 }, null, day(196)).kind, 'take');
+  const long = { ...pairPlan({ slow: { format: 'audiobook', library: 'Town', url: lib(1), ready: day(500) } }), placed: T0 };
+  const step = nextStep(long, null, day(351));
+  assert.deepEqual([step.date, step.lapse], [day(351), true]);
+  assert.equal(nextStep(markDone(long, 'restarted', null, new Date(2027, 0, 4 + 351).getTime()), null, day(352)).date, day(493));
+});
+
+test('plan: Libby is remembered, alerts repeat a little, and odd messages are refused', () => {
+  const plan = pairPlan();
+  const both = learn(plan, libbyAt(1, [audio({ kind: 'due', date: day(20) }), ebook({ kind: 'due', date: day(20) })]), day(1));
+  assert.ok(both.placed && both.done);
+  assert.equal(nextStep(both, libbyAt(40, []), day(40)).kind, 'done');
+  let plans = [plan];
+  const told = [];
+  for (let n = 0; n < 40; n++) { const r = toTell(plans, null, day(n)); plans = r.plans; if (r.news.length) told.push(n); }
+  assert.deepEqual(told, [1, 4, 7, 10]);
+  assert.equal(readPlan({ title: 'X', slow: { format: 'ebook', url: 'https://evil.test/page-1/2', ready: day(1) }, fast: {} }), null);
 });

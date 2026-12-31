@@ -1,6 +1,7 @@
 import { parseGoodreadsUser } from './lib/goodreads.js';
 import { dayName, thisWeek, whatToDo } from './lib/calendar.js';
 import { LIBBY_ACCESS, LIBBY_SHELF, newItems } from './lib/libby.js';
+import { viewPlan } from './lib/pairs.js';
 import { isNoveList, NOVELIST } from './lib/sites.js';
 import { loadState } from './lib/store.js';
 
@@ -55,13 +56,13 @@ const openDates = () => openPage(chrome.runtime.getURL('app.html?dates=1'));
 /** What to pick up, borrow or take back in the next seven days, and for whom. */
 async function showWeek() {
   const { holds, profiles, libraries: mine } = await loadState();
-  const { libby, libbySkipped = [], soon: upcoming } = await chrome.storage.local.get(['libby', 'libbySkipped', 'soon']);
+  const { libby, libbySkipped = [], soon: upcoming, pairs = [] } = await chrome.storage.local.get(['libby', 'libbySkipped', 'soon', 'pairs']);
   const coming = upcoming?.fresh?.length || 0;
   const libbyOn = await chrome.permissions.contains(LIBBY_ACCESS);
   if (!mine.length && !holds.length) return week.replaceChildren(); // a new reader chooses a library first
   const fresh = newItems(libby?.items || [], holds, libbySkipped).filter((item) => item.kind !== 'estimate').length;
   const soon = thisWeek(holds);
-  const rows = [];
+  const rows = pairs.map((p) => viewPlan(p, libbyOn ? libby : null)).filter((v) => v.due).slice(0, WEEK_ROWS).flatMap((v) => [el('div', { className: 'day', textContent: v.title }), stlUi.planBox(v)]);
   let day = '';
   for (const hold of soon.slice(0, WEEK_ROWS)) {
     const name = dayName(hold.date);

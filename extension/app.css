@@ -59,8 +59,8 @@ small { color: var(--soft); display: block; }
 #filters [aria-pressed=true], #people [aria-pressed=true] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .formats { display: flex; gap: 16px; margin-bottom: 8px; }
 .formats label { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 14px; }
-.books > li, #holds > li, #paused-holds > li { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 8px; }
-#holds > li, #paused-holds > li { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.books > li, #holds > li, #paused-holds > li, #pair-list > li { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 8px; }
+#holds > li, #paused-holds > li, #pair-list > li { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
 .books img, .blank { width: 48px; height: 72px; object-fit: cover; border-radius: 3px; background: var(--line); }
 .books > li { content-visibility: auto; contain-intrinsic-size: auto 130px; }
 .books > .month { content-visibility: visible; }
@@ -72,6 +72,9 @@ small { color: var(--soft); display: block; }
 .edition .pill { justify-self: start; }
 .do { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; justify-content: flex-end; }
 .do button { padding: 5px 9px; font-size: 14px; }
+#pairs { margin-bottom: 20px; } #pair-list > li { align-items: start; }
+.plan { border-left: 3px solid var(--accent); padding: 2px 0 2px 12px; margin: 8px 0 4px; } .plan b { display: block; font-weight: 600; } .plan small { max-width: 70ch; } .plan .do { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 6px 14px; align-items: center; margin-top: 6px; }
+.together button { margin-top: 6px; }
 .together { margin: 8px 0 2px; } .together b { font-weight: 600; } .together small { max-width: 70ch; }
 .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; margin-top: 10px; font-size: 13px; }
 .foot button { border: 0; padding: 0; background: none; color: var(--accent); text-decoration: underline; font-size: 13px; }
@@ -88,7 +91,7 @@ small { color: var(--soft); display: block; }
 .pill.wait { background: var(--wait-bg); color: var(--wait); }
 .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
 .controls input { width: auto !important; }
-@media (max-width: 640px) { #holds > li, #paused-holds > li { grid-template-columns: minmax(0, 1fr); } .controls { justify-content: flex-start; } }
+@media (max-width: 640px) { #holds > li, #paused-holds > li, #pair-list > li { grid-template-columns: minmax(0, 1fr); } .controls { justify-content: flex-start; } }
 
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 4px 0 14px; }
 .bar .actions { margin: 0; }

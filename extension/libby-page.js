@@ -3,7 +3,7 @@
 (() => {
   if (globalThis.stlLibby) return;
   globalThis.stlLibby = true;
-  const { el, STYLE, count } = stlUi;
+  const { el, link, STYLE, count } = stlUi;
 
   /** The page's own list, or null when it is not there or no longer looks like a list. */
   function list(name) {
@@ -36,21 +36,28 @@
   shadow.append(el('style', { textContent: `${STYLE}
     :host { position: fixed; right: 16px; bottom: 96px; z-index: 2147483000; }
     .note > * { display: block; } .note { width: 280px; background: #fff; border: 1px solid #aebbb3; border-radius: 10px; padding: 12px 14px; box-shadow: 0 4px 18px #0003; }
-    .note .row { display: flex; gap: 8px; margin-top: 8px; }` }), box);
+    .note .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }` }), box);
 
   const hide = () => root.remove();
   function show(title, detail, ...buttons) {
     box.replaceChildren(el('b', { textContent: title }), detail ? el('small', { textContent: detail }) : '', el('div', { className: 'row' }, buttons));
     if (!root.isConnected) document.body.append(root);
   }
+  const closed = new Set(); // steps the reader has put away on this page
   const button = (textContent, onclick, className = '') => el('button', { textContent, onclick, className });
 
   function draw(reply) {
     if (!reply) return hide();
-    const { deadlines, waiting, changed, unread, signedIn, readable, paused } = reply;
+    const { deadlines, waiting, changed, unread, signedIn, readable, paused, steps = [] } = reply;
     const close = button('Close', hide);
     if (!signedIn) return show('Sign in to Libby to get your dates', 'Once your library card is here, your due dates show up by themselves.', close);
     if (!readable) return show('Your dates could not be read', 'Libby may have changed its page. The dates you saved stay as they are.', close);
+    // They are in Libby to do just this, so a plan's step comes before anything else.
+    const step = steps.find((s) => !closed.has(`${s.id}:${s.kind}`));
+    if (step) {
+      return show(step.title, step.text, ...step.links.filter((l) => !l.url.endsWith('/shelf/holds')).map((l) => link(l.url, l.text)),
+        button('Close', () => { closed.add(`${step.id}:${step.kind}`); draw(reply); }));
+    }
     const missing = unread ? ` ${count(unread, 'loan')} had no date the extension could read. Look at your shelf here.` : '';
     const later = button('Not now', () => { hide(); chrome.runtime.sendMessage({ type: 'libby-skip' }); });
     const open = button('Show them', () => { hide(); chrome.runtime.sendMessage({ type: 'open-dates' }); }, 'main');

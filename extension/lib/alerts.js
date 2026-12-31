@@ -1,4 +1,5 @@
 import { lookUpBook, HttpError } from './libraries.js';
+import { maybeFree } from './answers.js';
 import { BOOKS, lookupKey } from './store.js';
 
 const readable = (titles) => titles.length <= 3 ? titles.join(', ') : `${titles.slice(0, 3).join(', ')} and ${titles.length - 3} more`;
@@ -13,7 +14,7 @@ export async function findNewlyAvailable(state) {
       for (const library of state.libraries) {
         const key = lookupKey(library, book);
         const before = saved[key]?.editions;
-        const waiting = before?.filter((e) => !e.available && profile.formats.includes(e.format)) || [];
+        const waiting = before?.filter((e) => (!e.available || maybeFree(e)) && profile.formats.includes(e.format)) || [];
         if (!waiting.length) continue;
         let after = saved[key].fresh;
         if (!seen.has(key)) {
@@ -27,7 +28,7 @@ export async function findNewlyAvailable(state) {
             continue;
           }
         }
-        const opened = after?.find((e) => e.available && waiting.some((w) => w.format === e.format));
+        const opened = after?.find((e) => e.available && !maybeFree(e) && waiting.some((w) => w.format === e.format));
         if (opened) news.set(`${profile.id}:${book.id}`, { title: book.title, person: profile.name, format: opened.format, url: opened.url });
       }
     }

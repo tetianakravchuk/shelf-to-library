@@ -7,7 +7,7 @@ import { endingPauses, FAMILY, guessPerson, LIBBY_ACCESS, LIBBY_SHELF, newItems,
 import { furthestRead, listText, parseList } from './lib/lists.js';
 import { atCatalogPace, BATCH, branchExists, CatalogRefused, checkPrint, PACE_MS } from './lib/print.js';
 import { digitalFits, digitalOrders, groupOrders, orderCatalog, printOrders, printOrdersUrl, sortOrders } from './lib/onorder.js';
-import { STORES } from './lib/sites.js';
+import { NOVELIST, STORES } from './lib/sites.js';
 import { favoriteAuthors, MAX_AUTHORS, monthName, nextMonth, perCopy, shortestLines } from './lib/soon.js';
 import { BRANCHES } from './lib/branches.js';
 import { BOOKS, FORMATS, LOOKUP, PRINT, dropOldAnswers, libraryId, loadState, lookupKey, newId, printKey } from './lib/store.js';
@@ -322,7 +322,7 @@ const FILTERS = { available: 'Available now', both: 'Ebook + print', listen: 'Eb
 
 /** Books to have as an ebook and in print at the same time, whatever formats a person's list asks for. */
 const BOTH = ['ebook', 'print'];
-const BOTH_GROUPS = { same: 'Ebook and print at the same library', apart: 'Ebook at one library, print at another', maybe: 'Ebook free now, print still to check' };
+const BOTH_GROUPS = { same: 'Ebook and print at the same library', apart: 'Ebook at one library, print at another', try: 'Print is there, the ebook may be free', maybe: 'Ebook free now, print still to check' };
 
 function bothRows(people, library) {
   return rowsFor(people, { library, formats: BOTH }).flatMap((row) => {
@@ -334,22 +334,23 @@ function bothRows(people, library) {
 
 /** Books with an ebook and an audiobook at the libraries: free together now, or when that may be. */
 const LISTEN = ['ebook', 'audiobook'];
-const LISTEN_GROUPS = { same: 'Both free now at the same library', apart: 'Both free now, at two libraries', later: 'Together later, soonest first', unknown: 'Can’t predict yet' };
+const LISTEN_GROUPS = { same: 'Both free now at the same library', apart: 'Both free now, at two libraries', try: 'May both be free now: try in Libby', later: 'Together later, soonest first', unknown: 'Can’t predict yet' };
 
 function listenRows(people, library) {
   return rowsFor(people, { library, formats: LISTEN }).flatMap((row) => {
     const pair = stlUi.together(row.editions);
     if (!pair) return [];
-    const both = pair.unknown ? 'unknown' : !pair.now ? 'later' : pair.one ? 'same' : 'apart';
-    return [{ ...row, both, pair, editions: pair.unknown ? row.editions : [pair.ebook.e, pair.audiobook.e] }];
+    const both = pair.unknown ? 'unknown' : pair.try ? 'try' : !pair.now ? 'later' : pair.one ? 'same' : 'apart';
+    return [{ ...row, both, pair, editions: pair.unknown ? row.editions : pair.try ? [pair.try.ebook.e, pair.try.audiobook.e] : [pair.ebook.e, pair.audiobook.e] }];
   });
 }
 
 function showListen(rows, all) {
   const groups = Object.keys(LISTEN_GROUPS).map((id) => [id, rows.filter((r) => r.both === id)]);
-  if (state.order === 'wait') groups[2][1].sort((a, b) => a.pair.day - b.pair.day);
+  const later = groups.find(([id]) => id === 'later')[1];
+  if (state.order === 'wait') later.sort((a, b) => a.pair.day - b.pair.day);
   $('books').replaceChildren(
-    ...(groups[2][1].length ? [el('p', { className: 'lead', textContent: 'Dates are estimates from Libby’s wait times when you last checked. Lines move, so check again before you plan around one. Holds you already have are not counted.' })] : []),
+    ...(later.length ? [el('p', { className: 'lead', textContent: 'Dates are estimates from Libby’s wait times when you last checked. Lines move, so check again before you plan around one. Holds you already have are not counted.' })] : []),
     ...groups.filter(([, group]) => group.length).flatMap(([id, group]) => [
       el('li', { className: 'month' }, el('h3', { textContent: LISTEN_GROUPS[id] }), el('small', { textContent: plural(group.length, 'book') })),
       ...group.map((row) => bookRow(row))]),
@@ -359,7 +360,7 @@ function showListen(rows, all) {
 
 function togetherLine(row) {
   const pair = LISTEN.every((f) => row.formats.has(f)) && (row.pair || stlUi.together(row.editions));
-  const text = pair && (row.pair ? row.both === 'later' || row.both === 'unknown' : !pair.now && !pair.unknown) && stlUi.togetherText(pair);
+  const text = pair && (row.pair ? ['try', 'later', 'unknown'].includes(row.both) : !pair.now && !pair.unknown) && stlUi.togetherText(pair);
   return text ? el('p', { className: 'together' }, el('b', { textContent: text.when }), el('small', { textContent: text.how })) : null;
 }
 
@@ -384,7 +385,7 @@ function showBooks() {
   const pairs = { both, listen }[state.filter];
   $('only-format').hidden = Boolean(pairs);
   $('books-section').hidden = !rows.length;
-  const count = (f) => f === 'listen' ? listen.filter((r) => r.pair.now).length : f === 'both' ? both.filter((r) => r.both !== 'maybe').length : f === 'all' ? rows.length : rows.filter((r) => r.kind === f).length;
+  const count = (f) => f === 'listen' ? listen.filter((r) => r.pair.now).length : f === 'both' ? both.filter((r) => ['same', 'apart'].includes(r.both)).length : f === 'all' ? rows.length : rows.filter((r) => r.kind === f).length;
   $('books-title').textContent = everyone() ? 'Everyone’s books' : `${whose(person())} books`;
   $('filters').replaceChildren(...Object.entries(FILTERS)
     .filter(([f]) => f !== 'unchecked' || count(f) || state.filter === f)
@@ -414,15 +415,15 @@ const action = (href, text) => Object.assign(link(href, text), { className: 'act
 
 function noteFor(e) {
   const length = e.minutes ? `${e.minutes >= 60 ? `${Math.floor(e.minutes / 60)} h ` : ''}${e.minutes % 60} min` : '';
-  return [e.as && `found as “${e.as}”`, !e.available && stlUi.waitText(e), !e.available && e.waitIsGuess && 'rough guess', stlUi.stock(e), length].filter(Boolean).join(', ');
+  return [e.as && `found as “${e.as}”`, !e.available && stlUi.waitText(e), !e.available && e.waitIsGuess && 'rough guess', stlUi.stock(e), length, e.maybe && stlUi.MAYBE].filter(Boolean).join(', ');
 }
 
 function editionLine(book, e, owner) {
   return el('div', { className: 'edition' },
-    el('span', { className: `pill ${e.available ? 'yes' : 'wait'}`, textContent: `${e.format}: ${e.available ? 'available' : 'waitlist'}` }),
+    el('span', { className: `pill ${e.available && !e.maybe ? 'yes' : 'wait'}`, textContent: `${e.format}: ${e.maybe ? 'maybe free' : e.available ? 'available' : 'waitlist'}` }),
     el('span', {}, e.library.name, noteFor(e) ? el('small', { textContent: noteFor(e) }) : null),
     el('span', { className: 'do' }, e.available ? null : dateButton(book, e, owner, 'estimate'),
-      action(e.url, (e.format === 'print' ? 'Open library catalog' : e.available ? 'Borrow' : 'Place hold') + (e.library.system === 'overdrive' && e.format !== 'print' ? ' in Libby' : ''))));
+      action(e.url, (e.format === 'print' ? 'Open library catalog' : e.maybe ? 'Try' : e.available ? 'Borrow' : 'Place hold') + (e.library.system === 'overdrive' && e.format !== 'print' ? ' in Libby' : ''))));
 }
 
 function printLine(row) {
@@ -601,7 +602,7 @@ function pickFrom(rows, { age, format, hours }) {
     const editions = row.editions.filter(fits);
     const print = row.onShelf && !hours && (!format || format === 'print');
     if (!editions.length && !print) return [];
-    return [{ row: { ...row, editions, formats: new Set(print ? ['print'] : []) }, now: print || editions.some((e) => e.available), wait: print ? 0 : editions[0].waitDays }];
+    return [{ row: { ...row, editions, formats: new Set(print ? ['print'] : []) }, now: print || editions.some((e) => e.available && !e.maybe), wait: print ? 0 : editions[0].waitDays }];
   });
   const now = candidates.filter((c) => c.now).map((c) => ({ c, at: Math.random() })).sort((a, b) => a.at - b.at).map(({ c }) => c);
   const later = candidates.filter((c) => !c.now).sort((a, b) => a.wait - b.wait);
@@ -1106,24 +1107,33 @@ $('orders-form').onsubmit = (event) => { event.preventDefault(); readOrders(); }
 
 // Bookstore pages
 
+async function siteSwitch(id, { name, origins }, label, next) {
+  const box = el('input', { type: 'checkbox', checked: await chrome.permissions.contains({ origins }) });
+  box.onchange = async () => {
+    // Chrome shows its question only right after a click, so nothing may come before this.
+    if (box.checked) {
+      box.checked = await chrome.permissions.request({ origins });
+      if (box.checked) { await chrome.runtime.sendMessage({ type: 'watch-pages' }); status(`${name} is on. ${next}`); }
+    } else {
+      await chrome.permissions.remove({ origins });
+      await chrome.scripting.unregisterContentScripts({ ids: [id] }).catch(() => { /* Chrome removed it already */ });
+      status(`${name} is off.`);
+    }
+    showHelpers();
+  };
+  return el('label', { className: 'check' }, box, ` ${label}`);
+}
+const NOVELIST_NEXT = 'Open NoveList to see what your libraries have.';
 async function showStores() {
-  const rows = await Promise.all(Object.entries(STORES).map(async ([id, { name, origins }]) => {
-    const box = el('input', { type: 'checkbox', checked: await chrome.permissions.contains({ origins }) });
-    box.onchange = async () => {
-      // Chrome shows its question only right after a click, so nothing may come before this.
-      if (box.checked) {
-        box.checked = await chrome.permissions.request({ origins });
-        if (box.checked) { await chrome.runtime.sendMessage({ type: 'watch-pages' }); status(`${name} is on. Open or reload a book there.`); }
-      } else {
-        await chrome.permissions.remove({ origins });
-        await chrome.scripting.unregisterContentScripts({ ids: [id] }).catch(() => { /* Chrome removed it already */ });
-        status(`${name} is off.`);
-      }
-      showHelpers();
-    };
-    return el('label', { className: 'check' }, box, ` ${name}`);
-  }));
-  $('stores').replaceChildren(...rows);
+  $('stores').replaceChildren(...await Promise.all(Object.entries(STORES).map(([id, store]) => siteSwitch(id, store, store.name, 'Open or reload a book there.'))));
+  $('novelist').replaceChildren(await siteSwitch('novelist', NOVELIST, 'Show answers on NoveList too (research.ebsco.com). Chrome asks you to allow it', NOVELIST_NEXT));
+}
+async function turnOnNoveList() {
+  if (!await chrome.permissions.request({ origins: NOVELIST.origins })) return;
+  await chrome.runtime.sendMessage({ type: 'watch-pages' });
+  status(`NoveList is on. ${NOVELIST_NEXT}`);
+  showStores();
+  showHelpers();
 }
 
 // Settings
@@ -1241,10 +1251,12 @@ async function showNews() {
 async function showHelpers() {
   const { helpersHidden = [] } = await chrome.storage.local.get('helpersHidden');
   const stores = await Promise.all(Object.values(STORES).map(({ origins }) => chrome.permissions.contains({ origins })));
+  const novelist = await chrome.permissions.contains({ origins: NOVELIST.origins });
   const branch = printLibrary() && !state.branch;
   const lines = [
     !libby.on && ['libby', 'Due dates and holds from Libby', 'No typing, and a warning before a paused hold ends.', 'Turn on', turnOnLibby],
     !stores.includes(true) && ['stores', 'Library answers in online bookstores', 'See if your library has a book before you buy it.', 'Choose stores', () => { go('settings'); $('store-box').scrollIntoView({ block: 'center' }); $('stores').querySelector('input')?.focus(); }],
+    !novelist && ['novelist', 'Library answers on NoveList', 'See what your libraries have on its book pages, lists and read-alikes.', 'Turn on', turnOnNoveList],
     branch && ['branch', `Print on the shelf at ${HOME_BRANCH}`, 'Now a print book counts as available when any CW MARS library has it.', 'Use this branch', () => { useBranch(HOME_BRANCH); status(`Print is now checked on the shelf at ${HOME_BRANCH}.`); }],
   ].filter((l) => l && !helpersHidden.includes(l[0]));
   $('helpers').hidden = !lines.length || !state.libraries.length;

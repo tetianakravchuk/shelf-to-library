@@ -1,8 +1,9 @@
-// On Goodreads: the answer under a book page's title, a badge on every other book, and a corner button with the whole list.
+// On Goodreads, and on NoveList once it is turned on: the answer under a book page's title, a badge on every other book, and a corner button with the whole list.
 (() => {
   // After an update this file runs again in tabs that are already open; the earlier copy has to let go first.
   globalThis.stlStop?.();
-  const { bookId, clean, findBooks, namelessBooks } = stlPage;
+  const { mainBook, findBooks, namelessBooks, changesPages, ready } = stlPage;
+  const clean = (text) => (text || '').replace(/\s+/g, ' ').trim();
   const { el, link, waitText, send, STYLE, chooser, lines, Checker } = stlUi;
   const HOST = 'shelf-to-library-check';
   const CORNER = 'shelf-to-library-corner';
@@ -18,17 +19,14 @@
   // Under the title of a book page
 
   function bookPage() {
-    const heading = document.querySelector('.BookPageTitleSection');
-    const title = document.querySelector('h1[data-testid="bookTitle"]');
-    const id = bookId(location.pathname);
-    if (!heading || !title || !id) { main = null; return; }
-    if (main?.id !== id) printNote = '';
-    if (main?.id !== id) main = { id, title: clean(title.textContent), author: clean(document.querySelector('.ContributorLink__name')?.textContent) };
+    const { book, heading } = mainBook() || {};
     const old = document.getElementById(HOST);
-    if (old?.dataset.book === id) return;
+    if (!book) { main = null; old?.remove(); return; }
+    if (main?.id !== book.id) { printNote = ''; main = book; }
+    if (old?.dataset.book === book.id) return;
     old?.remove();
     const host = el('div', { id: HOST });
-    host.dataset.book = id;
+    host.dataset.book = book.id;
     host.style.cssText = 'display: block; margin: 8px 0;';
     host.attachShadow({ mode: 'open' });
     heading.after(host);
@@ -59,7 +57,7 @@
     printFor = book.id;
     printNote = 'Checking the shelf…';
     drawMain();
-    const { state, until } = await send({ type: 'check-print', book, asked });
+    const { state, until } = await send({ type: 'check-print', book, asked, path: location.pathname });
     if (main !== book) return;
     printNote = state === 'paused' ? `The catalog asked for a pause until ${new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
       : state === 'later' ? 'Not checked, to go easy on the catalog. “Check again” asks it now' : state === 'failed' ? 'The catalog did not answer' : '';
@@ -70,35 +68,41 @@
   // Badges
 
   const LOOK = { available: ['#dcf1e5', '#14512f'], waitlist: ['#fbeccb', '#674700'], missing: ['#e9ecea', '#4d5852'] };
-  function badge(answer, cover, over) {
-    const now = [...(answer.onShelf ? ['print'] : []), ...new Set(answer.editions.filter((e) => e.available).map((e) => e.format))];
+  function badge(answer, cover, over, under) {
+    const now = [...(answer.onShelf ? ['print'] : []), ...new Set(answer.editions.filter((e) => e.available && !e.maybe).map((e) => e.format))];
+    const unsure = answer.kind === 'available' && !now.length; // only a copy Libby may not lend
     const best = answer.editions[0];
     const wait = best ? waitText(best) : '';
-    const text = answer.kind === 'available' ? (cover ? (now.join() === 'print' ? 'Print available' : 'Available') : `Available: ${now.join(', ')}`)
+    // Lists do not ask the slow print catalog, so "not found" would claim too much there.
+    const open = answer.kind === 'missing' && answer.printUrl && !answer.print;
+    const printAt = now.join() === 'print' && !answer.onShelf && best?.library; // which library matters for a trip
+    const text = open ? (cover ? 'Print not checked' : `Check print at ${answer.printLibrary}`) : unsure ? (cover ? 'Maybe free' : `Maybe free: ${best.format}`) : answer.kind === 'available' ? (cover ? (printAt ? `Print: ${printAt.split(' ')[0]}` : now.join() === 'print' ? 'Print available' : 'Available') : `Available: ${printAt ? `print at ${printAt}` : now.join(', ')}`)
       : answer.kind === 'waitlist' ? (!best ? 'Print: checked out' : cover ? wait.replace('about ', 'Wait ') : `Waitlist: ${wait}`)
         : cover ? 'Not found' : 'Not found at my library';
     const href = answer.onShelf && !best?.available ? answer.printUrl : best?.url || answer.printUrl;
-    const node = href && answer.kind !== 'missing' ? link(href, text) : el('span', { textContent: text });
+    const node = href && !under && (open || answer.kind !== 'missing') ? link(href, text) : el('span', { textContent: text });
     const hours = Math.round((Date.now() - answer.at) / 3600e3);
-    node.title = [...answer.editions.map((e) => `${e.library}, ${e.format}: ${e.available ? 'available now' : waitText(e)}`),
+    node.title = [...answer.editions.map((e) => `${e.library}, ${e.format}: ${e.maybe ? 'maybe free' : e.available ? 'available now' : waitText(e)}`),
       hours < 1 ? 'Checked within the last hour' : hours < 48 ? `Checked ${hours} hours ago` : `Checked ${Math.round(hours / 24)} days ago`].join('\n');
-    const [background, color] = LOOK[answer.kind];
+    const [background, color] = LOOK[unsure ? 'waitlist' : answer.kind];
     // Goodreads styles every link and span, so start from nothing. Its book cards lie under one big link, so stay above that.
-    node.style.cssText = `all: initial; display: table; position: relative; z-index: 3; margin-top: 4px; padding: 1px 7px; border-radius: 5px; font: 600 12px/1.5 system-ui, sans-serif; background: ${background}; color: ${color}; cursor: ${node.href ? 'pointer' : 'default'};`;
+    node.style.cssText = `all: initial; display: table; align-self: flex-start; position: relative; z-index: 3; margin-top: 4px; padding: 1px 7px; border-radius: 5px; font: 600 12px/1.5 system-ui, sans-serif; background: ${background}; color: ${color}; cursor: ${node.href ? 'pointer' : 'default'};`;
     // Covers often sit in boxes of a fixed height, so the badge lies on the cover instead of pushing things down.
     if (over) node.style.cssText += 'margin: -29px 0 7px 4px; box-shadow: 0 1px 4px rgb(0 0 0 / .45);';
+    // This cover shows its own buttons when the mouse is on it, and they come first.
+    if (under) node.style.zIndex = 'auto';
     node.dataset.shelfToLibrary = `${answer.id}:${answer.at}`;
     return node;
   }
 
   function drawBadges() {
-    for (const { book, place, cover, over, row } of entries) {
+    for (const { book, place, cover, over, under, row } of entries) {
       const answer = checker.known.get(book.id);
       const old = place.querySelector(':scope > [data-shelf-to-library]');
       if (!answer || answer.kind === 'unchecked') old?.remove();
       else if (old?.dataset.shelfToLibrary !== `${book.id}:${answer.at}`) {
         old?.remove();
-        place.append(badge(answer, cover, over));
+        place.append(badge(answer, cover, over, under));
       }
       if (!row) continue;
       const hide = only && answer?.kind !== 'available';
@@ -115,7 +119,7 @@
   let lastCount;
   function drawCorner() {
     const total = checker.books.size;
-    const now = checker.count('available');
+    const now = checker.countNow();
     const rest = checker.unchecked();
     if (total && checker.libraries !== null) {
       const text = checker.libraries ? String(now || '') : '!';
@@ -211,8 +215,16 @@
     }
     const unknown = nameless.filter(({ id }) => !authors.has(id));
     if (unknown.length) nameBooks(unknown);
+    const here = new Map([...(main ? [main] : []), ...entries.map((e) => e.book)].map((b) => [b.id, b]));
+    if (changesPages) {
+      // The next page opens in the same tab: let go of the books of the last one.
+      for (const id of checker.books.keys()) if (!here.has(id)) { checker.books.delete(id); seen.delete(id); }
+      const places = new Set(entries.map((e) => e.place));
+      for (const old of document.querySelectorAll('[data-shelf-to-library]')) if (!places.has(old.parentElement)) old.remove();
+      for (const old of document.querySelectorAll('[data-stl-hidden]')) if (!entries.some((e) => e.row === old)) { old.style.display = ''; delete old.dataset.stlHidden; }
+    }
     try {
-      await checker.add([...(main ? [main] : []), ...entries.map((e) => e.book)]);
+      await checker.add([...here.values()]);
     } catch { return; /* the extension was updated while this page was open */ }
     if (main && !checker.known.get(main.id)?.fresh && !tried.has(main.id)) { tried.add(main.id); seen.add(main.id); }
     for (const { place, book } of entries) {
@@ -242,7 +254,7 @@
       work();
     }, () => {});
   };
-  const asked = (message, sender, reply) => { if (message.type === 'page-books') reply([...(main ? [main] : []), ...entries.map((e) => e.book)]); };
+  const asked = (message, sender, reply) => { if (message.type === 'page-books') reply([...new Map([...(main ? [main] : []), ...entries.map((e) => e.book)].map((b) => [b.id, b])).values()]); };
 
   globalThis.stlStop = () => {
     stopped = true;
@@ -255,6 +267,5 @@
   chrome.storage.onChanged.addListener(settingsChanged);
   chrome.runtime.onMessage.addListener(asked);
   redraws.observe(document.body, { childList: true, subtree: true });
-  // The newer pages need a moment to start up; changing them before that can confuse them.
-  later(document.querySelector('.BookPageTitleSection, ul.Books, [data-reactid], [data-react-class]') ? 1500 : 0);
+  later(ready() ? 1500 : 0);
 })();

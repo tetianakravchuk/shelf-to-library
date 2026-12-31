@@ -72,5 +72,16 @@ globalThis.stlPage = (() => {
     return [...found.values()];
   }
 
-  return { bookId, clean, findBooks, namelessBooks };
+  /** The book this page is about, and the part of the page that names it. */
+  function mainBook() {
+    const heading = document.querySelector('.BookPageTitleSection');
+    const title = document.querySelector('h1[data-testid="bookTitle"]');
+    const id = bookId(location.pathname);
+    return heading && title && id ? { heading, book: { id, title: clean(title.textContent), author: clean(document.querySelector('.ContributorLink__name')?.textContent) } } : null;
+  }
+
+  /** The newer pages need a moment to start up; changing them before that can confuse them. */
+  const ready = () => Boolean(document.querySelector('.BookPageTitleSection, ul.Books, [data-reactid], [data-react-class]'));
+
+  return { mainBook, findBooks, namelessBooks, ready };
 })();

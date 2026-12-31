@@ -1,14 +1,17 @@
 import { parseGoodreadsUser } from './lib/goodreads.js';
 import { dayName, thisWeek, whatToDo } from './lib/calendar.js';
 import { LIBBY_ACCESS, LIBBY_SHELF, newItems } from './lib/libby.js';
+import { isNoveList, NOVELIST } from './lib/sites.js';
 import { loadState } from './lib/store.js';
 
 const { el, send, count, STYLE, chooser, lines, Checker } = stlUi;
-const FILES = ['page-books.js', 'ui.js', 'content.js'];
 const AT_ONCE = 20;
 const WEEK_ROWS = 6;
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 const onGoodreads = Boolean(tab?.url?.startsWith('https://www.goodreads.com/'));
+
+const onNoveList = isNoveList(tab?.url) && await chrome.permissions.contains({ origins: NOVELIST.origins });
+const FILES = onNoveList ? NOVELIST.files : ['page-books.js', 'ui.js', 'content.js'];
 
 const root = document.getElementById('root').attachShadow({ mode: 'open' });
 const text = el('input', { placeholder: 'Any book: Wonder by R.J. Palacio', ariaLabel: 'Check any book', maxLength: 200 });
@@ -102,7 +105,12 @@ async function readPage() {
 }
 
 async function showPage() {
-  if (!onGoodreads) return page.replaceChildren(el('p', {}, el('small', { textContent: 'On other websites, highlight a book’s title and then press this icon.' })));
+  if (isNoveList(tab?.url) && !onNoveList) {
+    // Chrome shows its question only right after a click, so nothing may come before this.
+    const turnOn = async () => { if (await chrome.permissions.request({ origins: NOVELIST.origins })) window.close(); }; // the page itself is started by background.js
+    return page.replaceChildren(el('h2', { textContent: 'NoveList' }), el('p', { textContent: 'See what your libraries have, next to every book here.' }), el('button', { className: 'main', textContent: 'Turn on for NoveList', onclick: turnOn }));
+  }
+  if (!onGoodreads && !onNoveList) return page.replaceChildren(el('p', {}, el('small', { textContent: 'On other websites, highlight a book’s title and then press this icon.' })));
   page.replaceChildren(el('h2', { textContent: 'On this page' }), el('p', { textContent: 'Reading this page…' }));
   let books = [];
   try { books = await readPage(); } catch { return page.replaceChildren(el('p', { textContent: 'This page could not be read. Reload it and press the icon again.' })); }
@@ -116,7 +124,7 @@ pages.append(...Object.entries(PAGES).map(([id, name]) => el('button', { textCon
 showWeek();
 const ready = await showLibraries();
 showPage();
-if (!onGoodreads && tab?.id) {
+if (!onGoodreads && !onNoveList && tab?.id) {
   try {
     const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => String(getSelection()) });
     text.value = result.replace(/\s+/g, ' ').trim().slice(0, 200);

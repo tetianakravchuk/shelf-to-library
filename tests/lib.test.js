@@ -5,7 +5,7 @@ import { titleMatches, authorMatches, surname } from '../extension/lib/match.js'
 import { parseGoodreadsUser, flipName } from '../extension/lib/goodreads.js';
 import { parseLibraryLink, readOverdrive, readBiblioCommons, bestPerFormat, guessWait, upgradeUrl, printSearchUrl } from '../extension/lib/libraries.js';
 import { parseList, parseLine, seriesFromTitle, furthestRead } from '../extension/lib/lists.js';
-import { bothWays } from '../extension/lib/answers.js';
+import { bothWays, maybeFree } from '../extension/lib/answers.js';
 import { alertText } from '../extension/lib/alerts.js';
 import { googleCalendarUrl, icsFile, addDays } from '../extension/lib/calendar.js';
 
@@ -446,6 +446,8 @@ test('ebook and print at the same time', () => {
   assert.equal(bothWays({ editions: [e('ebook', a)] }, a, 'no'), '');
   assert.equal(bothWays({ editions: [e('ebook', a, false), e('print', a)] }, a, 'yes'), '');
   assert.equal(bothWays({ editions: [e('audiobook', a), e('print', a)] }), '');
+  assert.equal(bothWays({ editions: [{ ...e('ebook', a), maybe: true }, e('print', a)] }), 'try');
+  assert.equal(bothWays({ editions: [{ ...e('ebook', a), maybe: true }, e('ebook', b), e('print', a)] }), 'apart');
 });
 
 test('ebook and audiobook together: day, libraries and what to do', async () => {
@@ -455,8 +457,8 @@ test('ebook and audiobook together: day, libraries and what to do', async () => 
   const e = (format, library, waitDays, more) => ({ format, library, waitDays, available: waitDays === 0, waitIsGuess: false, ...more });
   const say = (...editions) => { const t = togetherText(together(editions, now, now), now); return t && `${t.when}. ${t.how}`; };
   assert.equal(say(e('ebook', 'A', 0)), null);
-  assert.match(say(e('ebook', 'A', 0), e('audiobook', 'B', 0), e('audiobook', 'A', 0)), /both free now. Both at A/);
-  assert.match(say(e('ebook', 'A', 0), e('audiobook', 'B', 0)), /Ebook at A, audiobook at B/);
+  assert.match(say(e('ebook', 'A', 0), e('audiobook', 'B', 0), e('audiobook', 'A', 0)), /both free now: both at A/);
+  assert.match(say(e('ebook', 'A', 0), e('audiobook', 'B', 0)), /both free now: ebook at A, audiobook at B/);
   assert.match(say(e('ebook', 'A', 27), e('audiobook', 'A', 0)), /^Estimate: .*around Jan 28. Place the ebook hold at A now. The audiobook is free today at A: borrow it when the ebook arrives/);
   assert.match(say(e('ebook', 'A', 30), e('audiobook', 'A', 28)), /Jan 31. Place both holds at A now/);
   assert.match(say(e('ebook', 'A', 30), e('audiobook', 'B', 10), e('audiobook', 'A', 40)), /Jan 31. Place the ebook hold at A now. When it is about 10 days away, place the audiobook hold at B. Both at A: around Feb 10/);
@@ -465,6 +467,13 @@ test('ebook and audiobook together: day, libraries and what to do', async () => 
   assert.match(say(e('ebook', 'A', 210, { waitIsGuess: true }), e('audiobook', 'B', 2)), /Can’t predict.*no wait estimate for the ebook\./);
   assert.match(say(e('ebook', 'A', 21, { waitIsGuess: true }), e('ebook', 'B', 30), e('audiobook', 'B', 2)), /Jan 31/); // a guess never beats an estimate
   assert.match(say(e('ebook', 'A', 5, { release: '2030-02-15' }), e('audiobook', 'A', 0)), /around Feb 1[45]/);
+  // a copy listed as free with a line behind it
+  const line = { maybe: true, holds: 28, free: 1 };
+  assert.match(say(e('ebook', 'A', 0, { ...line, lineDays: 30 }), e('audiobook', 'A', 0)), /may both be free now: both at A. Try the ebook in Libby first: 28 people are waiting.*together around Jan 31/);
+  assert.match(say(e('ebook', 'A', 0, { ...line, lineDays: 30 }), e('ebook', 'B', 0), e('audiobook', 'A', 0)), /are both free now: ebook at B/);
+  assert.doesNotMatch(say(e('ebook', 'A', 0, line), e('audiobook', 'A', 0)), /together around/);
+  assert.match(say(e('ebook', 'A', 0, { ...line, lineDays: 30 }), e('audiobook', 'A', 9)), /^Estimate.*Jan 31/);
+  assert.ok(maybeFree({ format: 'ebook', available: true, free: 1, holds: 28 }) && !maybeFree({ format: 'ebook', available: true, free: 27, holds: 1 }) && !maybeFree({ format: 'ebook', available: false, free: 0, holds: 5 }) && !maybeFree({ format: 'ebook', available: true, free: null, holds: 0 }));
   assert.equal(say(e('ebook', 'A', 0, { language: 'en' }), e('audiobook', 'A', 0, { language: 'es' })), null);
   assert.match(say(e('ebook', 'A', 10, { at: now - 30 * 864e5 }), e('audiobook', 'A', 0)), /around Jan 2\./); // an old answer never gives a past day
 });

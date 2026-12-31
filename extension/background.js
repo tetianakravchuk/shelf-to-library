@@ -4,7 +4,7 @@ import { furthestRead, parseList } from './lib/lists.js';
 import { combine, isFresh, PRINT_FRESH_MS } from './lib/answers.js';
 import { atCatalogPace, CatalogRefused, checkPrint } from './lib/print.js';
 import { endingPauses, LIBBY_ACCESS, mergeShelf, newItems, readShelf, skipKey } from './lib/libby.js';
-import { isStore, STORES } from './lib/sites.js';
+import { isNoveList, isStore, NOVELIST, STORES } from './lib/sites.js';
 import { fetchNewest, fetchShelf, findOwnId, parseGoodreadsUser } from './lib/goodreads.js';
 import { findComing, isUpcoming, monthAlert, nextMonth, soonAlert } from './lib/soon.js';
 import { isoDate } from './lib/calendar.js';
@@ -33,10 +33,14 @@ chrome.runtime.onInstalled.addListener(({ reason }) => {
   if (reason === 'install') openApp();
   startInOpenTabs();
 });
-/** Chrome adds page scripts only to tabs opened later, so Goodreads tabs that are already open get them here. */
+/** Chrome adds page scripts only to tabs opened later, so tabs that are already open get them here. */
 async function startInOpenTabs() {
   const [{ js: files }] = chrome.runtime.getManifest().content_scripts;
-  for (const tab of await chrome.tabs.query({ url: 'https://www.goodreads.com/*' })) {
+  startIn('https://www.goodreads.com/*', files);
+  if (await chrome.permissions.contains({ origins: NOVELIST.origins })) startIn(NOVELIST.origins[0], NOVELIST.files);
+}
+async function startIn(url, files) {
+  for (const tab of await chrome.tabs.query({ url })) {
     chrome.scripting.executeScript({ target: { tabId: tab.id }, files }).catch(() => { /* a sleeping or broken tab */ });
   }
 }
@@ -46,16 +50,20 @@ chrome.contextMenus.onClicked.addListener(({ menuItemId, selectionText }) => {
   if (menuItemId === 'check-selection' && text) openApp(`?${new URLSearchParams({ find: text })}`);
 });
 chrome.runtime.onStartup.addListener(() => { schedule(); watchPages(); });
-chrome.permissions.onAdded.addListener(() => watchPages());
+chrome.permissions.onAdded.addListener(({ origins = [] }) => {
+  watchPages();
+  if (origins.some(isNoveList)) startIn(NOVELIST.origins[0], NOVELIST.files);
+});
 
 // Dates from the reader's own Libby page
 
 const PAGE_SCRIPTS = [
   { id: 'libby', matches: LIBBY_ACCESS.origins, js: ['ui.js', 'libby-page.js'], runAt: 'document_idle' },
   ...Object.entries(STORES).map(([id, { origins }]) => ({ id, matches: origins, js: ['ui.js', 'store-page.js'], runAt: 'document_idle' })),
+  { id: 'novelist', matches: NOVELIST.origins, js: NOVELIST.files, runAt: 'document_idle' },
 ];
 
-/** Libby and the bookstores are read only when the reader has allowed the site, which Chrome asks after a click. */
+/** Libby, the bookstores and NoveList are read only when the reader has allowed the site, which Chrome asks after a click. */
 async function watchPages() {
   for (const script of PAGE_SCRIPTS) {
     if (!(await chrome.permissions.contains({ origins: script.matches }))) continue;
@@ -202,7 +210,10 @@ async function checkStoreBook({ title, author }) {
   return checkBooks([{ id: `store-${normalize(`${book.title} ${book.author}`).replace(/ /g, '-')}`, ...book }], true, false);
 }
 
-/** Answers for books on a Goodreads page: from saved results, and from the libraries when `ask` is set. */
+/** Goodreads numbers its books; on NoveList the title and author stand in for a number. */
+const BOOK_ID = /^(\d+|nl-[\p{L}\p{N}-]{1,200})$/u;
+
+/** Answers for books on a Goodreads or NoveList page: from saved results, and from the libraries when `ask` is set. */
 async function checkBooks(books, ask, again) {
   const state = await loadState();
   const formats = [...new Set(state.profiles.flatMap((p) => p.formats))];
@@ -238,7 +249,7 @@ async function checkBooks(books, ask, again) {
         print: print && { found: print.found, copies: print.copies, holds: print.holds, stale: !(Date.now() - print.at < PRINT_FRESH_MS) },
         printLibrary: catalog?.name,
         printUrl: catalog && formats.includes('print') ? printSearchUrl(book, catalog, onShelf ? state.branch : '') : null,
-        editions: editions.map(({ format, available, waitDays, waitIsGuess, holds, copies, free, as, url, library, release, language, at }) => ({ release, language, at, as, format, available, waitDays, waitIsGuess, holds, copies, free, url, library: library.name })),
+        editions: editions.map(({ format, available, waitDays, waitIsGuess, holds, copies, free, as, url, library, release, language, at, maybe, lineDays }) => ({ maybe, lineDays, release, language, at, as, format, available, waitDays, waitIsGuess, holds, copies, free, url, library: library.name })),
       };
     }),
   };
@@ -256,7 +267,7 @@ async function askHidden(message) {
 const parseHidden = (html, book) => askHidden({ type: 'parse-print', html, book });
 
 /** Print for the one book whose page is open. Says 'done', 'later' (too many this hour), 'paused' (refused) or 'failed'. */
-async function checkOpenBook(book, tabId, asked) {
+async function checkOpenBook(book, tabId, asked, path) {
   const { libraries, branch } = await loadState();
   const library = libraries.find(hasPrintCatalog);
   if (!library) return { state: 'done' };
@@ -268,7 +279,8 @@ async function checkOpenBook(book, tabId, asked) {
       if (!asked && printTimes.length > PRINT_PER_HOUR) return { state: 'later' };
       // They may have moved on while this waited its turn.
       const tab = await chrome.tabs.get(tabId).catch(() => null);
-      if (!tab?.url?.includes(`/book/show/${book.id}`)) return { state: 'later' };
+      const still = isNoveList(tab?.url) ? new URL(tab.url).pathname === path : tab?.url?.includes(`/book/show/${book.id}`);
+      if (!still) return { state: 'later' };
       await chrome.storage.local.set({ [key]: { at: Date.now(), ...await checkPrint(book, library, branch, parseHidden) } });
       return { state: 'done' };
     });
@@ -296,14 +308,14 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message.type === 'check-books') {
     const books = message.books.slice(0, 200)
       .map(({ id, title, author }) => ({ id: String(id), title: String(title), author: String(author) }))
-      .filter((book) => /^\d+$/.test(book.id));
+      .filter((book) => BOOK_ID.test(book.id));
     checkBooks(books, Boolean(message.ask), Boolean(message.again)).then(reply, () => reply(null));
     return true;
   }
   if (message.type === 'check-print' && sender.tab) {
     const book = { id: String(message.book.id), title: String(message.book.title), author: String(message.book.author) };
-    if (!/^\d+$/.test(book.id)) return false;
-    checkOpenBook(book, sender.tab.id, Boolean(message.asked)).then(reply, () => reply({ state: 'failed' }));
+    if (!BOOK_ID.test(book.id)) return false;
+    checkOpenBook(book, sender.tab.id, Boolean(message.asked), String(message.path)).then(reply, () => reply({ state: 'failed' }));
     return true;
   }
   if (message.type === 'check-text') {

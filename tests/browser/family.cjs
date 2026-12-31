@@ -32,7 +32,7 @@ let named=0;
  const p=await c.newPage(); const errs=[]; p.on('pageerror',e=>errs.push(e.message)); p.on('console',m=>m.type()==='error'&&errs.push(m.text()));
  const ok=(n,v)=>console.log(v?'PASS':'FAIL',n); const st=re=>p.waitForFunction(s=>new RegExp(s).test(document.querySelector('#status').textContent),re.source,{timeout:15000});
  await p.goto(`chrome-extension://${id}/app.html`);
- ok('library kept',/CW MARS/.test(await p.textContent('#libraries'))); ok('hold kept, link upgraded',await p.locator('#holds a[href="https://libbyapp.com/library/cwmars/everything/page-1/55"]').count()===1);
+ await p.waitForFunction(()=>/CW MARS/.test(document.querySelector('#libraries')?.textContent),null,{timeout:9000}).catch(()=>{}); ok('library kept',/CW MARS/.test(await p.textContent('#libraries'))); ok('hold kept, link upgraded',await p.locator('#holds a[href="https://libbyapp.com/library/cwmars/everything/page-1/55"]').count()===1);
  const store=()=>p.evaluate(()=>chrome.storage.local.get(null)); ok('old lookups dropped',!Object.keys(await store()).some(k=>k.startsWith('lookup3')));
  await p.click('#check'); await st(/^Checked 3 books/); console.log(await p.$$eval('#filters button',b=>b.map(x=>x.textContent)));
  // branch

@@ -46,7 +46,7 @@ const ok = (n, v, i = '') => { console.log(v ? 'PASS' : 'FAIL', n, v ? '' : i); 
     const books = ['Both Here', 'Later Pair', 'Sooner Pair', 'No Estimate', 'Ebook Alone'].map((title, i) => ({ id: `list-l${i}`, title, author: 'Lee Park', cover: '' }));
     const has = [[[cw, 'ebook', 0], [cw, 'audiobook', 0]], [[bpl, 'ebook', 40], [cw, 'audiobook', 0]], [[bpl, 'ebook', 9], [cw, 'ebook', 30], [bpl, 'audiobook', 5]], [[cw, 'ebook', 210, 1], [cw, 'audiobook', 3]], [[cw, 'ebook', 0]]];
     const set = { 'books:me': { at: 1, books }, profiles: [{ id: 'me', name: 'Me', source: 'list', user: '', shelf: '', formats: ['ebook', 'audiobook'] }] };
-    books.forEach((b, i) => libraries.forEach((l) => { set[lookupKey(l, b)] = { at: Date.now(), editions: has[i].filter((e) => e[0] === l).map(([, format, waitDays, guess]) => ({ format, available: !waitDays, waitDays, waitIsGuess: Boolean(guess), copies: 2, free: 0, holds: 3, url: `https://x.test/${l.key}/${format}/${b.id}` })) }; }));
+    books.forEach((b, i) => libraries.forEach((l) => { set[lookupKey(l, b)] = { at: Date.now(), editions: has[i].filter((e) => e[0] === l).map(([, format, waitDays, guess]) => ({ format, available: !waitDays, waitDays, waitIsGuess: Boolean(guess), copies: 2, free: waitDays ? 0 : 3, holds: 3, url: `https://x.test/${l.key}/${format}/${b.id}` })) }; }));
     libraries.forEach((l) => { set[lookupKey(l, { id: '77' })] = set[lookupKey(l, books[1])]; }); // the same book on Goodreads
     await chrome.storage.local.set(set);
   });

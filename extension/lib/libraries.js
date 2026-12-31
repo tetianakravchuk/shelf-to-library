@@ -163,7 +163,7 @@ export function readOverdrive(data, book, library) {
         format: item.type.id, available, ...(book.typo ? { as: `${fullTitle(item)} by ${item.firstCreatorName}` } : {}),
         holds: item.holdsCount ?? null, copies: item.ownedCopies ?? null, free: item.availableCopies ?? null,
         waitDays: available ? 0 : exact ? item.estimatedWaitDays : guessWait(item.holdsCount, item.ownedCopies),
-        waitIsGuess: !available && !exact,
+        waitIsGuess: !available && !exact, ...(available && exact ? { lineDays: item.estimatedWaitDays } : {}),
         url: libbyUrl(library.key, item.id),
         ...(item.isPreReleaseTitle && item.estimatedReleaseDate ? { release: item.estimatedReleaseDate.slice(0, 10) } : {}),
         ...describe(item),

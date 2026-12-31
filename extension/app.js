@@ -1,5 +1,5 @@
 import { parseGoodreadsUser, fetchShelf, findOwnId, SignInNeeded } from './lib/goodreads.js';
-import { findLibraries, checkBook, lookUpBook, fetchSeries, libbySearchUrl, settleLibrary, hasPrintCatalog, PRINT_PARTNERS, printSearchUrl, toddlerUrl, HttpError } from './lib/libraries.js';
+import { findLibraries, checkBook, lookUpBook, fetchSeries, libbySearchUrl, settleLibrary, hasPrintCatalog, PRINT_PARTNERS, printSearchUrl, toddlerUrl, catalogOrdersUrl, HttpError } from './lib/libraries.js';
 import { normalize, stripSeries } from './lib/match.js';
 import { combine, isFresh, PRINT_FRESH_MS, sortRows } from './lib/answers.js';
 import { addDays, dayName, googleCalendarUrl, icsFile, isoDate, whatToDo } from './lib/calendar.js';
@@ -763,8 +763,8 @@ async function loadSoon() {
 }
 
 const longDate = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
-const lineText = (e) => perCopy(e) == null ? '' : perCopy(e) < 1 ? 'less than 1 hold per copy' : `about ${plural(Math.round(perCopy(e)), 'hold')} per copy`;
-const holdsText = (e) => [e.copies && plural(e.copies, 'copy', 'copies'), e.holds != null && plural(e.holds, 'hold'), lineText(e)].filter(Boolean).join(', ');
+const lineText = (e) => perCopy(e) == null || !e.holds ? '' : perCopy(e) < 1 ? 'less than 1 hold per copy' : `about ${plural(Math.round(perCopy(e)), 'hold')} per copy`;
+const holdsText = (e) => [e.copies && plural(e.copies, 'copy', 'copies'), e.holds != null && (e.holds ? plural(e.holds, 'hold') : 'nobody waiting'), lineText(e)].filter(Boolean).join(', ');
 
 async function lookForSoon() {
   soon.busy = true;
@@ -840,13 +840,26 @@ function soonRow(item) {
   });
 }
 
+/** The library's own picture of the book. A catalog without one sends a single dot, or nothing. */
+function coverOf({ cover }) {
+  const blank = el('div', { className: 'blank' });
+  if (!cover?.startsWith('https://')) return blank;
+  const picture = el('img', { alt: '', loading: 'lazy', referrerPolicy: 'no-referrer', src: cover });
+  picture.onload = () => { if (picture.naturalWidth < 10) picture.replaceWith(blank); };
+  picture.onerror = () => picture.replaceWith(blank);
+  return picture;
+}
+
 /** A book that is not out yet, with the places that take holds on it. */
 function comingRow(item, { isNew = false, end = [] } = {}) {
   const order = { print: 0, ebook: 1, audiobook: 2 };
-  const editions = [...item.editions].sort((a, b) => order[a.format] - order[b.format] || (perCopy(a) ?? 1e9) - (perCopy(b) ?? 1e9));
+  const editions = [...item.editions].sort((a, b) => order[a.format] - order[b.format] || Boolean(a.noHolds) - Boolean(b.noHolds) || (perCopy(a) ?? 1e9) - (perCopy(b) ?? 1e9));
   const best = shortestLines(editions);
   const marked = soon.held.includes(item.key);
-  return el('li', {}, el('div', { className: 'blank' }), el('div', {},
+  // Two editions at one library are told apart by their ISBN.
+  const twin = (e) => editions.some((o) => o !== e && o.library === e.library && o.format === e.format);
+  const about = (e) => [e.kind, twin(e) && e.isbn && `ISBN ${e.isbn}`, holdsText(e)].filter(Boolean).join(', ');
+  return el('li', {}, coverOf(item), el('div', {},
     item.id ? link(`https://www.goodreads.com/book/show/${item.id}`, item.title) : el('strong', { textContent: item.title }),
     isNew ? el('span', { className: 'new', textContent: 'New' }) : null,
     isHeld(item) ? el('span', { className: 'who', textContent: 'Hold placed' }) : null,
@@ -855,7 +868,7 @@ function comingRow(item, { isNew = false, end = [] } = {}) {
       el('button', { className: 'plain', textContent: 'Stop watching this series', onclick: () => ignoreSeries(item.next.name, true) })) : null,
     editions.map((e) => el('div', { className: 'edition' },
       el('span', { className: `pill ${e.noHolds ? '' : 'yes'}`, textContent: `${e.format}: ${onHold(e) ? 'you have a hold' : e.noHolds ? 'ordered, no holds yet' : 'hold open'}` }),
-      el('span', {}, e.library, best.includes(e) ? el('b', { className: 'best', textContent: 'Shortest line' }) : null, holdsText(e) ? el('small', { textContent: holdsText(e) }) : null),
+      el('span', {}, e.library, best.includes(e) ? el('b', { className: 'best', textContent: 'Shortest line' }) : null, about(e) ? el('small', { textContent: about(e) }) : null),
       onHold(e) ? null : link(e.url, e.noHolds ? 'Open library catalog' : e.format === 'print' ? 'Place hold in the library catalog' : 'Place hold in Libby'))),
     end,
     el('div', { className: 'edition' }, item.date > isoDate(new Date()) ? link(googleCalendarUrl(releaseDay(item)), 'Add release day to Google Calendar') : null,
@@ -893,7 +906,37 @@ function showSoon() {
 
 const orders = { digital: new Map(), print: [], page: 0, count: 0, more: false, run: 0, busy: false, failed: [] };
 const orderChoice = () => ({ who: $('orders-who').value, format: $('orders-format').value, week: $('orders-week').checked, text: $('orders-text').value.trim() });
-const orderPlace = () => state.libraries.find(orderCatalog);
+/** The chosen library, or all of them. */
+const orderLibraries = () => state.libraries.filter((l) => !$('orders-library').value || libraryId(l) === $('orders-library').value);
+const orderPlace = () => orderLibraries().find(orderCatalog);
+
+function fillOrderLibraries() {
+  const chosen = $('orders-library').value;
+  $('orders-library').replaceChildren(el('option', { value: '', textContent: 'All my libraries' }), ...state.libraries.map((l) => el('option', { value: libraryId(l), textContent: l.name })));
+  if (state.libraries.some((l) => libraryId(l) === chosen)) $('orders-library').value = chosen;
+}
+
+/** CW MARS lists its orders only on its own pages, and refuses many questions, so the reader opens them. */
+function showCatalogOrders({ who, format, text }) {
+  const library = ['', 'print'].includes(format) && orderLibraries().find(hasPrintCatalog);
+  $('orders-catalog').hidden = !library;
+  if (!library) return;
+  const branch = toddlerBranch();
+  const kind = { little: 'Picture books', kids: 'Children’s books', teens: 'Teen books', adults: 'Adult books' }[who] || 'All books';
+  $('orders-catalog-title').textContent = `Print on order at ${library.name}`;
+  // One library has few books on order, so its list is not narrowed by age.
+  $('orders-catalog-links').replaceChildren(link(catalogOrdersUrl(library, { text }, branch), `${branch}, all ages`), link(catalogOrdersUrl(library, { who, text }), `${kind} at all ${library.name} libraries`));
+  $('orders-catalog-note').textContent = `Opens the ${library.name} catalog, the last ordered first. Place the hold there and choose your own library for pickup.`;
+}
+
+/** What a list leaves out, so that an empty one is not taken for "nothing is on order". */
+function orderGaps({ who, format }) {
+  if (['ebook', 'audiobook'].includes(format)) return '';
+  const names = orderLibraries().filter((l) => !orderCatalog(l) && !hasPrintCatalog(l)).map((l) => l.name);
+  const missing = names.length ? `No list of print books on order was found for ${names.join(' and ')}.` : '';
+  const elsewhere = orderLibraries().find(hasPrintCatalog);
+  return [elsewhere && `For ${elsewhere.name} print, use the links above.`, missing, $('orders-library').value && !orderPlace() && who === 'little' && 'Libby does not mark picture and board books.'].filter(Boolean).join(' ');
+}
 
 /** Reads the first page, or the next one. Ebook lists are short, so they are read whole and kept while this tab is open. */
 async function readOrders(next = false) {
@@ -905,7 +948,7 @@ async function readOrders(next = false) {
   const attempt = async (name, work) => { try { await work(); } catch { if (run === orders.run && !orders.failed.includes(name)) orders.failed.push(name); } };
   const place = orderPlace();
   await Promise.all([
-    ...(next || choice.format === 'print' || choice.who === 'little' ? [] : state.libraries.filter((l) => l.system === 'overdrive').map((library) => attempt(library.name, async () => {
+    ...(next || choice.format === 'print' || choice.who === 'little' ? [] : orderLibraries().filter((l) => l.system === 'overdrive').map((library) => attempt(library.name, async () => {
       const key = `${library.key}|${choice.week}`;
       if (!orders.digital.has(key)) orders.digital.set(key, await digitalOrders(library, choice));
     }))),
@@ -922,15 +965,17 @@ async function readOrders(next = false) {
 function showOrders() {
   if ($('orders').hidden) return;
   const choice = orderChoice();
-  const digital = choice.format === 'print' ? [] : state.libraries.flatMap((l) => orders.digital.get(`${l.key}|${choice.week}`) || []).filter(digitalFits(choice));
+  const digital = choice.format === 'print' ? [] : orderLibraries().flatMap((l) => orders.digital.get(`${l.key}|${choice.week}`) || []).filter(digitalFits(choice));
   const rows = sortOrders(groupOrders([...digital, ...orders.print]), $('orders-sort').value);
   const place = orderPlace();
+  const gaps = orderGaps(choice);
+  showCatalogOrders(choice);
   $('orders-status').textContent = orders.busy && !rows.length ? 'Asking your libraries…' : [
     digital.length && `${plural(digital.length, 'ebook or audiobook', 'ebooks and audiobooks')}.`,
     orders.page && `${orders.print.length} of ${orders.count.toLocaleString('en-US')} print books at ${place.name}${orders.more ? ', in groups of 25. The order below is only among the books shown' : ''}.`,
     orders.failed.length && `No answer from ${orders.failed.join(', ')}. Try again in a minute.`,
-    !orders.busy && !rows.length && !orders.failed.length && 'Nothing on order matches that.',
-    printLibrary() && choice.format !== 'ebook' && choice.format !== 'audiobook' && `${printLibrary().name} print is not included.`,
+    !orders.busy && !rows.length && !orders.failed.length && (!place && (choice.who === 'little' || choice.format === 'print') ? '' : 'Nothing on order matches that.'),
+    gaps,
   ].filter(Boolean).join(' ');
   $('orders-books').replaceChildren(...rows.map((row) => comingRow(row)));
   $('orders-more').replaceChildren(...(orders.more ? [el('button', { textContent: orders.busy ? 'Loading…' : 'Show 25 more print books', disabled: orders.busy, onclick: () => readOrders(true) })] : []),
@@ -941,10 +986,10 @@ $('open-orders').onclick = () => {
   const show = $('orders').hidden;
   $('orders').hidden = !show;
   $('open-orders').ariaExpanded = String(show);
-  if (show) { $('orders').scrollIntoView({ behavior: 'smooth' }); readOrders(); }
+  if (show) { $('orders').scrollIntoView({ behavior: 'smooth' }); fillOrderLibraries(); readOrders(); }
 };
 $('close-orders').onclick = () => { $('orders').hidden = true; $('open-orders').ariaExpanded = 'false'; orders.run++; };
-for (const id of ['orders-who', 'orders-format', 'orders-week']) $(id).onchange = () => readOrders();
+for (const id of ['orders-library', 'orders-who', 'orders-format', 'orders-week']) $(id).onchange = () => readOrders();
 $('orders-sort').onchange = showOrders;
 $('orders-form').onsubmit = (event) => { event.preventDefault(); readOrders(); };
 

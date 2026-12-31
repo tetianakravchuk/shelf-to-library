@@ -1,6 +1,6 @@
 import { fetchUpcomingBy, HttpError, lookUpBook } from './libraries.js';
 import { seriesFromTitle } from './lists.js';
-import { authorMatches, normalize, stripSeries, surname } from './match.js';
+import { authorMatches, normalize, stripSeries, surname, titleMatches } from './match.js';
 import { libraryId } from './store.js';
 
 const PARALLEL = 4;
@@ -10,6 +10,8 @@ const SERIES_AUTHORS = 15; // looked up per day, the longest waiting first
 
 /** One name for a book, whichever library or shelf it came from. */
 export const soonKey = ({ title, author }) => `${normalize(stripSeries(title).split(':')[0])}|${normalize(surname(author))}`;
+/** The same with the whole title, for "Star Wars: Thrawn" beside "Star Wars: Aftermath". */
+export const fullKey = ({ title, author }) => `${normalize(stripSeries(title))}|${normalize(surname(author))}`;
 export const listingKey = (key, edition) => `${key}|${edition.library}|${edition.format}`;
 
 export const isUpcoming = (book, today) => Boolean(book.date) && book.date > today;
@@ -62,6 +64,14 @@ export async function findComing({ shelf, authors, started = [], libraries, befo
   const seen = new Set(before.seen);
   const old = new Map((before.items || []).map((item) => [item.key, item]));
   const items = new Map();
+  // The short name goes to the first book that has it; another book with the same start gets its whole title.
+  const names = new Map([...old.values()].map((i) => [i.key, i.title]));
+  const keyOf = (book) => {
+    const keys = [soonKey(book), fullKey(book)];
+    const key = keys.find((k) => !names.has(k) || titleMatches(names.get(k), book.title)) || keys[1];
+    if (!names.has(key)) names.set(key, stripSeries(book.title));
+    return key;
+  };
   const newSources = new Set();
   const add = (key, book, from) => {
     const item = items.get(key) || { key, title: stripSeries(book.title), author: book.author, date: book.date || '', editions: [] };
@@ -82,7 +92,7 @@ export async function findComing({ shelf, authors, started = [], libraries, befo
   const turn = writers.sort(([a], [b]) => looked[a] - looked[b]).slice(0, SERIES_AUTHORS);
   for (const [name] of turn) looked[name] = Date.now();
   const inTurn = new Set(turn.map(([name]) => name));
-  const onShelf = shelf.filter((b) => isUpcoming(b, today)).map((book) => ({ key: soonKey(book), book, more: { id: book.id, next: nextIn(started, book) } }));
+  const onShelf = shelf.filter((b) => isUpcoming(b, today)).map((book) => ({ key: keyOf(book), book, more: { id: book.id, next: nextIn(started, book) } }));
   // Books found through a series earlier are asked about by name until it is their author's turn again.
   const waiting = [...old.values()].filter((i) => i.next && isUpcoming(i, today) && !onShelf.some((s) => s.key === i.key)
     && !inTurn.has(normalize(i.author)) && nextIn(started, { ...i, series: i.next })).map((i) => ({ key: i.key, book: i, more: { next: i.next } }));
@@ -109,7 +119,7 @@ export async function findComing({ shelf, authors, started = [], libraries, befo
     for (const library of libraries) {
       jobs.push({ library, run: async () => {
         for (const { title, author: name, edition } of await by(author, library)) {
-          const key = soonKey({ title, author: name });
+          const key = keyOf({ title, author: name });
           const next = nextIn(started, { title, author: name, series: edition.series });
           if (!all && (!next || !['en', 'eng', null, undefined].includes(edition.language))) { loose.push({ key, edition: plain(edition, library) }); continue; }
           if (isNew) newSources.add(key);

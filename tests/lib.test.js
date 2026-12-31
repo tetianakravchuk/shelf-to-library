@@ -414,5 +414,21 @@ test('on order: what is asked, and how books are grouped and sorted', async () =
   assert.deepEqual([rows.length, rows[0].date, rows[0].editions.length], [4, '2027-02-01', 2]);
   assert.deepEqual(sortOrders(rows).map((r) => r.title), ['Sand', 'Mud', 'Reeds', 'Clay']);
   assert.equal(sortOrders(rows, 'date')[0].title, 'Reeds');
+  const start = groupOrders([book('Otter: Boats', 0, 2), book('Otter: Trains', 0, 2, '', { format: 'print2' })]);
+  assert.equal(start.length, 2, 'two books of one series are two rows');
+  const { catalogOrdersUrl } = await import('../extension/lib/libraries.js');
+  const url = new URL(catalogOrdersUrl({ key: 'cwmars' }, { who: 'little', text: 'boats' }, 'Hill Library'));
+  assert.deepEqual([url.searchParams.get('lookfor'), url.searchParams.getAll('filter[]')], ['boats', ['format_category:"Books"', 'local_time_since_added_cwmars:"On Order"', 'owning_location:"Hill Library"', 'shelf_location:"Juvenile Picture Books"', 'shelf_location:"Picture Books"']]);
   assert.ok(digitalFits({ who: 'kids', text: 'finch ree' })(book('Reeds', 1, 1)) && !digitalFits({ who: 'adults' })(book('Reeds', 1, 1)) && !digitalFits({ format: 'ebook' })(book('Reeds', 1, 1)));
+});
+
+test('coming soon: books of one series that share the words before a colon stay apart', async () => {
+  const { findComing } = await import('../extension/lib/soon.js');
+  const edition = (n) => ({ format: 'ebook', url: `u${n}`, holds: 1, copies: 1, release: '2027-03-01' });
+  const by = async () => ['Otter: Boats', 'Otter: Trains', 'Reeds: A Novel', 'Reeds'].map((title, n) => ({ title, author: 'Ada Finch', edition: { ...edition(n), format: n === 3 ? 'audiobook' : 'ebook' } }));
+  const ask = { shelf: [], authors: ['Ada Finch'], libraries: [{ system: 'overdrive', key: 'one', name: 'One' }], today: '2026-12-30', look: async () => ({ editions: [] }), by };
+  const first = await findComing(ask);
+  assert.deepEqual(first.items.map((i) => [i.title, i.editions.length]), [['Otter: Boats', 1], ['Otter: Trains', 1], ['Reeds: A Novel', 2]]);
+  const again = await findComing({ ...ask, before: { ...first, items: first.items.map((i) => ({ ...i })) } });
+  assert.deepEqual([again.items.map((i) => i.key), again.news.length], [first.items.map((i) => i.key), 0]);
 });

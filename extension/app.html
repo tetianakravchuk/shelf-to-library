@@ -118,6 +118,7 @@
     <div class="heading"><h2>On order at my libraries</h2><button id="close-orders">Close</button></div>
     <form id="orders-form" class="card">
       <div class="fields">
+        <div><label for="orders-library">Library</label><select id="orders-library"></select></div>
         <div><label for="orders-who">For</label><select id="orders-who"><option value="">Everyone</option><option value="little">Toddler: picture and board books</option><option value="kids">All children’s books</option><option value="teens">Teens</option><option value="adults">Adults</option></select></div>
         <div><label for="orders-format">Format</label><select id="orders-format"><option value="">Any format</option><option value="print">Print</option><option value="ebook">Ebook</option><option value="audiobook">Audiobook</option></select></div>
         <div><label for="orders-sort">First</label><select id="orders-sort"><option value="line">Shortest line</option><option value="date">Soonest release</option></select></div>
@@ -126,6 +127,11 @@
       <label for="orders-text">Title or author</label>
       <div class="inline"><input id="orders-text" type="search" autocomplete="off" maxlength="100"><button>Search</button></div>
     </form>
+    <div id="orders-catalog" class="card" hidden>
+      <strong id="orders-catalog-title"></strong>
+      <div class="actions" id="orders-catalog-links"></div>
+      <small id="orders-catalog-note"></small>
+    </div>
     <p id="orders-status" role="status"></p>
     <ul id="orders-books" class="books"></ul>
     <div class="actions" id="orders-more"></div>

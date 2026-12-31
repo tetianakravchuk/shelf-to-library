@@ -20,6 +20,7 @@ async function start(name, { granted } = {}) {
     const u = new URL(r.request().url());
     if (u.host === 'locate.libbyapp.com') return r.fulfill({ json: { branches: decodeURIComponent(u.pathname).endsWith('/Hoboken') ? [{ city: 'Hoboken', regionCode: 'NJ', systems: [{ fulfillmentId: 'bergencountynj', name: 'BCCLS' }] }] : [] } });
     if (u.host === 'gateway.bibliocommons.com' && x.bibs) { x.bibAsked = u.searchParams; const n = Number(u.searchParams.get('page')); return r.fulfill({ json: { catalogSearch: { pagination: { count: x.bibs.length, page: n, pages: Math.ceil(x.bibs.length / 25) } }, entities: { bibs: Object.fromEntries(x.bibs.slice((n - 1) * 25, n * 25).map((b, i) => [`S${n}x${i}`, b])) } } }); }
+    if (u.host === 'covers.test') { x.covers = (x.covers || 0) + 1; return r.fulfill({ contentType: 'image/gif', body: Buffer.from('R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==', 'base64') }); }
     if (['docs.google.com', 'bpl.bibliocommons.com'].includes(u.host)) return r.fulfill({ contentType: 'text/html', body: '<body>' });
     if (u.host === 'thunder.api.overdrive.com' && u.searchParams.get('showOnlyPrerelease')) { x.orderAsks = (x.orderAsks || 0) + 1; const list = x.catalogs?.[u.pathname.split('/')[3]] || []; return r.fulfill({ json: { items: list, totalItems: list.length } }); }
     if (u.host === 'thunder.api.overdrive.com' && x.asked) { x.asked.push(u.searchParams.get('query')); return r.fulfill({ json: { items: (x.catalogs?.[u.pathname.split('/')[3]] || x.catalog).filter((i) => i.title.toLowerCase().split(' ').some((w) => u.searchParams.get('query').toLowerCase().includes(w)) || i.firstCreatorName === u.searchParams.get('query')) } }); }
@@ -186,13 +187,13 @@ async function onOrder() {
   const x = await start('order', { granted: true }); const now = Date.now();
   const item = (id, title, name, kind, holds, copies) => ({ id, title, firstCreatorName: name, type: { id: kind }, ownedCopies: copies, holdsCount: holds, isOwned: true, isPreReleaseTitle: true, estimatedReleaseDate: '2030-05-04T04:00:00Z' });
   x.catalogs = { cwmars: [item('1', 'Quiet Rivers', 'Dan Sato', 'ebook', 90, 3), item('2', 'Loud Rivers', 'Dan Sato', 'audiobook', 1, 1)], bpl: [] };
-  x.bibs = Array.from({ length: 30 }, (_, i) => ({ briefInfo: { title: i ? `Boats ${i}` : 'Quiet Rivers', authors: [i ? 'Finch, Ada' : 'Sato, Dan'], format: 'PICTURE_BOOK', superFormats: ['BOOKS'], publicationDate: '20300601', audiences: ['JUVENILE'] }, availability: { statusType: 'ON_ORDER', localisedStatus: i === 5 ? 'ON_ORDER_NOT_HOLDABLE' : 'ON_ORDER', heldCopies: i === 7 ? 0 : 40, totalCopies: 10 } }));
+  x.bibs = Array.from({ length: 30 }, (_, i) => ({ briefInfo: { title: i ? `Boats ${i}` : 'Quiet Rivers', authors: [i ? 'Finch, Ada' : 'Sato, Dan'], format: 'PICTURE_BOOK', superFormats: ['BOOKS'], publicationDate: '20300601', isbns: [`97800000000${i}`], jacket: { medium: i === 7 ? 'https://covers.test/7.gif' : '' }, audiences: ['JUVENILE'] }, availability: { statusType: 'ON_ORDER', localisedStatus: i === 5 ? 'ON_ORDER_NOT_HOLDABLE' : 'ON_ORDER', heldCopies: i === 7 ? 0 : 40, totalCopies: 10 } }));
   x.asked = []; x.catalog = [];
   await x.sw.evaluate((v) => chrome.storage.local.set(v), { setup: 'done', active: 'me', libraries: [{ system: 'overdrive', key: 'cwmars', name: 'CW MARS', place: '' }, { system: 'overdrive', key: 'bpl', name: 'Boston', place: '' }],
     profiles: [{ id: 'me', name: 'Me', source: 'list', formats: ['ebook'] }], 'books:me': { at: 1, books: [{ id: 'list-1', title: 'Old Oak', author: 'Lee Park', cover: '' }] } });
   const p = await x.open('app.html'); await p.waitForSelector('#everything:visible');
   await p.waitForTimeout(400); ok('order: nothing is asked before it is opened', !x.orderAsks && !x.bibAsked);
-  await p.click('#open-orders'); await shown(p, '#orders-status', /2 ebooks and audiobooks. 25 of 30 print books at Boston.*CW MARS print is not included/);
+  await p.click('#open-orders'); await shown(p, '#orders-status', /2 ebooks and audiobooks. 25 of 30 print books at Boston.*For CW MARS print, use the links above/);
   const first = (n) => p.locator('#orders-books > li').nth(n).textContent();
   ok('order: shortest line first, one row per book', /Boats 7/.test(await first(0)) && /Loud Rivers/.test(await first(1)) && /Quiet Rivers.*Boston.*CW MARS/.test(await p.textContent('#orders-books')) && await p.locator('#orders-books > li').count() === 26);
   ok('order: a book without holds yet stands last', /Boats 5.*no holds yet/.test(await p.locator('#orders-books > li').last().textContent()));
@@ -200,6 +201,17 @@ async function onOrder() {
   await p.click('#orders-more button'); await shown(p, '#orders-status', /30 of 30 print/); ok('order: next page, ebooks not asked again', x.orderAsks === 2 && await p.locator('#orders-more button').count() === 0);
   await p.selectOption('#orders-who', 'little'); await shown(p, '#orders-status', /^25 of 30/); ok('order: toddler books', x.bibAsked.get('f_FORMAT') === 'PICTURE_BOOK|BOARD_BK' && x.orderAsks === 2);
   await p.check('#orders-week'); await p.waitForTimeout(400); ok('order: new this week', x.bibAsked.get('f_NEWLY_ACQUIRED') === 'PAST_7_DAYS');
+  ok('order: a dot instead of a cover is not shown', x.covers > 0 && await p.locator('#orders-books img').count() === 0);
+  // one library
+  await p.uncheck('#orders-week'); await p.selectOption('#orders-who', '');
+  const links = () => p.locator('#orders-catalog-links a').evaluateAll((all) => all.map((a) => decodeURIComponent(a.href).replace(/\+/g, ' ')));
+  ok('order: CW MARS lists, for the branch and for all', (await links()).length === 2 && /owning_location:"Grafton Public Library"/.test((await links())[0]) && !/owning/.test((await links())[1]));
+  await p.selectOption('#orders-library', { label: 'CW MARS' }); await shown(p, '#orders-status', /^2 ebooks and audiobooks. For CW MARS/); ok('order: CW MARS alone', !/Boston/.test(await p.textContent('#orders-books')) && await p.locator('#orders-books > li').count() === 2);
+  await p.selectOption('#orders-who', 'little'); await shown(p, '#orders-status', /^For CW MARS print, use the links above. Libby does not mark/); ok('order: says why the list is empty', /Picture books at all/.test(await p.textContent('#orders-catalog')) && /Juvenile Picture Books/.test((await links())[1]));
+  await p.screenshot({ path: '/tmp/e2e/shots/o-cwmars.png' });
+  await p.selectOption('#orders-library', { label: 'Boston' }); await shown(p, '#orders-status', /^25 of 30 print books at Boston/); ok('order: Boston alone', await p.isHidden('#orders-catalog') && !/CW MARS/.test(await p.textContent('#orders-status')));
+  await p.selectOption('#orders-format', 'ebook'); await shown(p, '#orders-status', /^Nothing on order matches/);
+  await p.selectOption('#orders-library', ''); await p.selectOption('#orders-format', ''); await p.selectOption('#orders-who', '');
   // ask to buy
   await x.c.grantPermissions(['clipboard-read', 'clipboard-write']);
   await p.click('#close-orders'); await p.click('#check'); await shown(p, '#status', /^Checked 1 book/); await p.locator('#filters button', { hasText: 'All' }).click();

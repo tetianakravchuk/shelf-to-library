@@ -115,6 +115,23 @@ export function toddlerUrl(topic, library, branch) {
   return `${PRINT_CATALOGS[library.key]}/Union/Search?${params}`;
 }
 
+const ORDER_SHELVES = {
+  little: ['Juvenile Picture Books', 'Picture Books'],
+  kids: ['Children\'s', 'Children\'s Room', 'Juvenile', 'Juvenile Fiction', 'Juvenile NonFiction', 'Juvenile Picture Books', 'Picture Books'],
+  teens: ['Teen Room', 'Young Adult'],
+  adults: ['Adult', 'Nonfiction', 'Fiction'],
+};
+/**
+ * The catalog's own list of print books on order, the last ordered first. For the reader to open.
+ * Ages go by the shelf a book is meant for, because most records of ordered books name no age and no kind yet.
+ */
+export function catalogOrdersUrl(library, { who = '', text = '' }, branch) {
+  const params = new URLSearchParams({ view: 'list', searchIndex: 'Keyword', searchSource: 'local', lookfor: text, sort: 'days_since_added asc' });
+  const filters = ['format_category:"Books"', 'local_time_since_added_cwmars:"On Order"', ...(branch ? [`owning_location:"${branch}"`] : []), ...(ORDER_SHELVES[who] || []).map((s) => `shelf_location:"${s}"`)];
+  for (const filter of filters) params.append('filter[]', filter);
+  return `${PRINT_CATALOGS[library.key]}/Union/Search?${params}`;
+}
+
 /** Rough wait when the library gives none: everyone ahead of you keeps a copy for a full loan. */
 export const guessWait = (holds, copies) => Math.ceil(((holds || 0) + 1) / Math.max(copies || 1, 1)) * LOAN_DAYS;
 

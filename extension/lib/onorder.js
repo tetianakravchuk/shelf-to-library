@@ -1,7 +1,7 @@
 import { flipName } from './goodreads.js';
 import { HttpError, PRINT_PARTNERS, readBiblioCommons, readOverdrive } from './libraries.js';
 import { normalize } from './match.js';
-import { perCopy, soonKey } from './soon.js';
+import { fullKey, perCopy } from './soon.js';
 
 const THUNDER = 'https://thunder.api.overdrive.com/v2/libraries';
 const GATEWAY = 'https://gateway.bibliocommons.com/v2/libraries';
@@ -9,6 +9,7 @@ const BOOKS = 'BK|GRAPHIC_NOVEL|PICTURE_BOOK|BOARD_BK|EASY_READER|LPRINT';
 const LITTLE = 'PICTURE_BOOK|BOARD_BK';
 const AUDIENCE = { kids: 'juvenile', teens: 'teen', adults: 'adult' };
 const EVERYTHING = '(audience:"juvenile" OR audience:"teen" OR audience:"adult")';
+const KINDS = { PICTURE_BOOK: 'picture book', BOARD_BK: 'board book', GRAPHIC_NOVEL: 'graphic novel', EASY_READER: 'easy reader', LPRINT: 'large print' };
 const MAX_DIGITAL_PAGES = 5; // a hundred each; the lists seen so far had fewer than a hundred
 
 async function getJson(url) {
@@ -34,7 +35,7 @@ export async function digitalOrders(library, { week = false } = {}) {
   }
   // An unknown filter is ignored by the service, so what is out already is left out here once more.
   return found.filter((i) => i.isPreReleaseTitle).flatMap((i) => readOverdrive({ items: [i] }, { title: i.title, author: '' }, library)
-    .map((edition) => ({ title: i.title, author: i.firstCreatorName || '', edition: { ...edition, library: library.name } })));
+    .map((edition) => ({ title: i.title, author: i.firstCreatorName || '', cover: i.covers?.cover150Wide?.href || '', edition: { ...edition, library: library.name } })));
 }
 
 export function printOrdersQuery({ who = '', week = false, text = '', page = 1 }) {
@@ -54,7 +55,10 @@ export async function printOrders(library, choice) {
     const { title } = bib.briefInfo;
     return readBiblioCommons({ entities: { bibs: { [id]: bib } } }, { title, author: '' }, { system: 'bibliocommons', key: catalog })
       .filter((e) => e.format === 'print' && e.onOrder)
-      .map((edition) => ({ title, author: flipName(bib.briefInfo.authors?.[0] || ''), edition: { ...edition, library: library.name } }));
+      .map((edition) => ({
+        title, author: flipName(bib.briefInfo.authors?.[0] || ''), cover: bib.briefInfo.jacket?.medium || '',
+        edition: { ...edition, library: library.name, kind: KINDS[bib.briefInfo.format] || '', isbn: bib.briefInfo.isbns?.[0] || '' },
+      }));
   });
   return { books, count, more: page < pages };
 }
@@ -65,9 +69,10 @@ export const printOrdersUrl = (library, choice) => `https://${orderCatalog(libra
 /** One row per book, with every place that has it on order. Two editions at one library stay apart. */
 export function groupOrders(books) {
   const rows = new Map();
-  for (const { title, author, edition } of books) {
-    const key = soonKey({ title, author });
-    const row = rows.get(key) || { key, title, author, date: '', editions: [] };
+  for (const { title, author, cover = '', edition } of books) {
+    const key = fullKey({ title, author });
+    const row = rows.get(key) || { key, title, author, cover: '', date: '', editions: [] };
+    row.cover ||= cover;
     if (!row.editions.some((e) => e.url === edition.url)) row.editions.push(edition);
     if (edition.release && (!row.date || edition.release < row.date)) row.date = edition.release;
     rows.set(key, row);

@@ -93,7 +93,7 @@ details .setup, details .fields { margin-top: 12px; }
 .tags a { padding: 8px 14px; border: 1px solid var(--line, #dce1dd); border-radius: 18px; text-decoration: none; }
 .tags button { padding: 3px 10px; font-size: 14px; border-radius: 14px; }
 .new { display: inline-block; background: var(--accent); color: var(--on-accent); border-radius: 10px; padding: 0 8px; font-size: 12px; font-weight: 600; margin-left: 6px; }
-#toddler .card { margin-top: 10px; }
+#toddler .card, #orders-catalog { margin-top: 10px; }
 #toddler-note { margin-top: 10px; }
 .books .month { display: flex; align-items: baseline; gap: 10px; background: none; border: 0; padding: 14px 0 2px; }
 .month h3 { margin: 0; font-size: 15px; }

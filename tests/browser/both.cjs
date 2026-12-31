@@ -40,5 +40,22 @@ const ok = (n, v, i = '') => { console.log(v ? 'PASS' : 'FAIL', n, v ? '' : i); 
   await p.selectOption('#only-library', { label: 'Boston Public Library' }); ok('one library', (await text()).join('|') === 'EBOOK AND PRINT AT THE SAME LIBRARY|Same Boat|undefined' || (await text()).filter(Boolean).join('|') === 'EBOOK AND PRINT AT THE SAME LIBRARY|Same Boat', (await text()).join('|'));
   await p.selectOption('#only-library', { label: 'Old Colony Library Network' }); ok('a library without print answers says so', /can’t be checked here/.test(await p.textContent('#books')));
   await p.locator('#filters button', { hasText: 'All' }).click(); await p.selectOption('#only-library', ''); ok('other lists as before', await p.locator('#books > li').count() === 8 && await p.isVisible('#only-format') && !/print:/.test(await row('Two Doors')));
+  // ebook and audiobook, now and later
+  await p.evaluate(async () => {
+    const { lookupKey } = await import('./lib/store.js'); const { libraries } = await chrome.storage.local.get('libraries'); const [cw, bpl, ocln] = libraries;
+    const books = ['Both Here', 'Later Pair', 'Sooner Pair', 'No Estimate', 'Ebook Alone'].map((title, i) => ({ id: `list-l${i}`, title, author: 'Lee Park', cover: '' }));
+    const has = [[[cw, 'ebook', 0], [cw, 'audiobook', 0]], [[bpl, 'ebook', 40], [cw, 'audiobook', 0]], [[bpl, 'ebook', 9], [cw, 'ebook', 30], [bpl, 'audiobook', 5]], [[cw, 'ebook', 210, 1], [cw, 'audiobook', 3]], [[cw, 'ebook', 0]]];
+    const set = { 'books:me': { at: 1, books }, profiles: [{ id: 'me', name: 'Me', source: 'list', user: '', shelf: '', formats: ['ebook', 'audiobook'] }] };
+    books.forEach((b, i) => libraries.forEach((l) => { set[lookupKey(l, b)] = { at: Date.now(), editions: has[i].filter((e) => e[0] === l).map(([, format, waitDays, guess]) => ({ format, available: !waitDays, waitDays, waitIsGuess: Boolean(guess), copies: 2, free: 0, holds: 3, url: `https://x.test/${l.key}/${format}/${b.id}` })) }; }));
+    libraries.forEach((l) => { set[lookupKey(l, { id: '77' })] = set[lookupKey(l, books[1])]; }); // the same book on Goodreads
+    await chrome.storage.local.set(set);
+  });
+  await p.reload(); const heard = p.locator('#filters button', { hasText: 'Ebook + audiobook' }); await heard.click(); const order = (await text()).join('|');
+  ok('listen: groups, soonest first', await heard.textContent() === 'Ebook + audiobook (1)' && order.replace(/\|undefined/g, '') === 'BOTH FREE NOW AT THE SAME LIBRARY|Both Here|TOGETHER LATER, SOONEST FIRST|Sooner Pair|Later Pair|CAN’T PREDICT YET|No Estimate', order);
+  ok('listen: when, where and what to do', /Estimate: ebook and audiobook together around.*Place both holds at Boston Public Library now/.test(await row('Sooner Pair')) && /Place the ebook hold at Boston Public Library now. The audiobook is free today at CW MARS: borrow it when the ebook arrives/.test(await row('Later Pair')) && /Can’t predict/.test(await row('No Estimate')) && !/together/.test(await row('Both Here')) && /1 other book is not listed/.test(await p.textContent('#books')), await row('Sooner Pair'));
+  await p.screenshot({ path: '/tmp/e2e/shots/listen.png', fullPage: true }); await p.setViewportSize({ width: 420, height: 900 }); await p.screenshot({ path: '/tmp/e2e/shots/listen-narrow.png' });
+  await p.locator('#filters button', { hasText: 'All' }).click(); ok('listen: said in the other lists too, without the can’t-predict line', await p.locator('#books .together').count() === 2);
+  const g = await c.newPage(); g.on('pageerror', (e) => errs.push(e.message)); await c.route('https://www.goodreads.com/**', (r) => r.fulfill({ contentType: 'text/html', body: '<body><div class="BookPageTitleSection"><h1 data-testid="bookTitle">Later Pair</h1></div><span class="ContributorLink__name">Lee Park</span></body>' }));
+  await g.goto('https://www.goodreads.com/book/show/77-x'); await g.waitForFunction(() => /together around/.test(document.querySelector('#shelf-to-library-check')?.shadowRoot.textContent), null, { timeout: 9000 }).catch(() => {}); const said = await g.evaluate(() => document.querySelector('#shelf-to-library-check')?.shadowRoot.textContent || ''); ok('listen: on the Goodreads book page', /together around/.test(said), said.slice(-300)); await g.screenshot({ path: '/tmp/e2e/shots/listen-gr.png' });
   ok('no page errors', !errs.length, errs.join()); await c.close();
 })().catch((e) => { console.error('FAIL', String(e).slice(0, 700)); process.exit(1); });

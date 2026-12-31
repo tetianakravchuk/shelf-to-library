@@ -27,6 +27,44 @@ globalThis.stlUi = (() => {
   const waitText = ({ waitDays, waitIsGuess }) => waitIsGuess || waitDays > 60 ? `about ${count(Math.max(1, Math.round(waitDays / 7)), 'week')}` : `about ${count(Math.max(1, waitDays), 'day')}`;
   /** "1 of 16 copies free, 1 hold" */
   const stock = ({ free, copies, holds }) => [copies && (free == null ? count(copies, 'copy', 'copies') : `${free} of ${count(copies, 'copy', 'copies')} free`), holds ? count(holds, 'hold') : ''].filter(Boolean).join(', ');
+  const DAY = 86400e3;
+  const at = (e) => e.library.name || e.library;
+  /**
+   * When could the ebook and the audiobook be had together, and from which libraries? Only Libby's own wait estimates
+   * count: a copy without one is never used for a date. Null without both formats; `unknown` names formats nobody can date.
+   */
+  function together(editions, checkedAt, now = Date.now()) {
+    const [ebooks, audiobooks] = ['ebook', 'audiobook'].map((format) => editions.filter((e) => e.format === format).map((e) => ({
+      e, dated: e.available || !e.waitIsGuess, day: e.available ? now : Math.max(now + DAY, (e.at || checkedAt || now) + e.waitDays * DAY, e.release ? Date.parse(e.release) : 0) })));
+    const sameLanguage = (a, b) => !a.e.language || !b.e.language || a.e.language === b.e.language;
+    const all = ebooks.flatMap((ebook) => audiobooks.filter((audiobook) => sameLanguage(ebook, audiobook)).map((audiobook) => ({ ebook, audiobook })));
+    if (!all.length) return null;
+    const pairs = all.filter((p) => p.ebook.dated && p.audiobook.dated).map((p) => ({ ...p, day: Math.max(p.ebook.day, p.audiobook.day), one: at(p.ebook.e) === at(p.audiobook.e) }));
+    if (!pairs.length) {
+      const unknown = [['ebook', ebooks], ['audiobook', audiobooks]].filter(([, list]) => !list.some((x) => x.dated)).map(([format]) => format);
+      return { unknown: unknown.length ? unknown : ['ebook', 'audiobook'] };
+    }
+    const days = (t) => Math.round((t - now) / DAY);
+    // The soonest day, then one library over two, then the shorter line for the other format.
+    pairs.sort((a, b) => days(a.day) - days(b.day) || b.one - a.one || a.ebook.day + a.audiobook.day - b.ebook.day - b.audiobook.day);
+    const best = pairs[0];
+    const single = best.one ? null : pairs.find((p) => p.one);
+    return { day: best.day, days: days(best.day), now: best.ebook.e.available && best.audiobook.e.available, one: best.one, ebook: best.ebook, audiobook: best.audiobook, single: single && { day: single.day, days: days(single.day), library: at(single.ebook.e) } };
+  }
+  /** A day while it is near, only the month when it is far off: the estimates are not better than that. */
+  const around = ({ day, days }) => `around ${new Date(day).toLocaleDateString('en-US', days > 60 ? { month: 'long', year: 'numeric' } : { month: 'short', day: 'numeric' })}`;
+  /** The prediction in words: when, and what to do with each format. */
+  function togetherText(t, now = Date.now()) {
+    if (!t) return null;
+    if (t.unknown) return { when: 'Can’t predict when the ebook and audiobook will be free together', how: `Libby gives no wait estimate for the ${t.unknown.join(' or the ')}.` };
+    if (t.now) return { when: 'Ebook and audiobook are both free now', how: t.one ? `Both at ${at(t.ebook.e)}.` : `Ebook at ${at(t.ebook.e)}, audiobook at ${at(t.audiobook.e)}.` };
+    const [slow, fast] = t.ebook.day >= t.audiobook.day ? [t.ebook, t.audiobook] : [t.audiobook, t.ebook];
+    const gap = Math.round((slow.day - fast.day) / DAY);
+    const how = fast.e.available ? `Place the ${slow.e.format} hold at ${at(slow.e)} now. The ${fast.e.format} is free today at ${at(fast.e)}: borrow it when the ${slow.e.format} arrives.`
+      : gap <= 7 ? (t.one ? `Place both holds at ${at(slow.e)} now.` : `Place both holds now: ebook at ${at(t.ebook.e)}, audiobook at ${at(t.audiobook.e)}.`)
+        : `Place the ${slow.e.format} hold at ${at(slow.e)} now. When it is ${waitText({ waitDays: Math.round((fast.day - now) / DAY) })} away, place the ${fast.e.format} hold at ${at(fast.e)}.`;
+    return { when: `Estimate: ebook and audiobook together ${around(t)}`, how: how + (t.single ? ` Both at ${t.single.library}: ${around(t.single)}.` : '') };
+  }
   const send = (message) => chrome.runtime.sendMessage(message);
   const FORMAT = { print: 'Print', ebook: 'Ebook', audiobook: 'Audiobook' };
 
@@ -87,6 +125,8 @@ globalThis.stlUi = (() => {
       const catalog = line(look, label, branch || printLibrary, link(answer.printUrl, 'Open catalog'), note);
       if (onShelf) list.unshift(catalog); else list.push(catalog);
     }
+    const both = togetherText(together(answer.editions, answer.at));
+    if (both) list.push(el('p', { className: 'together' }, el('b', { textContent: both.when }), el('small', { textContent: both.how })));
     if (answer.kind === 'missing') list.push(el('p', {}, el('span', { className: 'no', textContent: 'Not found at your libraries' })), askToBuy(answer));
     if (answer.title) list.push(el('p', {}, hoopla(answer)));
     return list;
@@ -174,5 +214,5 @@ globalThis.stlUi = (() => {
     }
   }
 
-  return { el, link, hoopla, askToBuy, count, waitText, stock, send, STYLE, chooser, lines, Checker };
+  return { el, link, hoopla, askToBuy, count, waitText, stock, together, togetherText, send, STYLE, chooser, lines, Checker };
 })();

@@ -447,3 +447,24 @@ test('ebook and print at the same time', () => {
   assert.equal(bothWays({ editions: [e('ebook', a, false), e('print', a)] }, a, 'yes'), '');
   assert.equal(bothWays({ editions: [e('audiobook', a), e('print', a)] }), '');
 });
+
+test('ebook and audiobook together: day, libraries and what to do', async () => {
+  await import('../extension/ui.js');
+  const { together, togetherText } = globalThis.stlUi;
+  const now = Date.parse('2030-01-01T12:00:00Z');
+  const e = (format, library, waitDays, more) => ({ format, library, waitDays, available: waitDays === 0, waitIsGuess: false, ...more });
+  const say = (...editions) => { const t = togetherText(together(editions, now, now), now); return t && `${t.when}. ${t.how}`; };
+  assert.equal(say(e('ebook', 'A', 0)), null);
+  assert.match(say(e('ebook', 'A', 0), e('audiobook', 'B', 0), e('audiobook', 'A', 0)), /both free now. Both at A/);
+  assert.match(say(e('ebook', 'A', 0), e('audiobook', 'B', 0)), /Ebook at A, audiobook at B/);
+  assert.match(say(e('ebook', 'A', 27), e('audiobook', 'A', 0)), /^Estimate: .*around Jan 28. Place the ebook hold at A now. The audiobook is free today at A: borrow it when the ebook arrives/);
+  assert.match(say(e('ebook', 'A', 30), e('audiobook', 'A', 28)), /Jan 31. Place both holds at A now/);
+  assert.match(say(e('ebook', 'A', 30), e('audiobook', 'B', 10), e('audiobook', 'A', 40)), /Jan 31. Place the ebook hold at A now. When it is about 10 days away, place the audiobook hold at B. Both at A: around Feb 10/);
+  assert.match(say(e('ebook', 'A', 30), e('audiobook', 'B', 5), e('audiobook', 'A', 25)), /Place both holds at A now/); // one library when it costs no time
+  assert.match(say(e('ebook', 'A', 206), e('audiobook', 'B', 2)), /around July 2030/);
+  assert.match(say(e('ebook', 'A', 210, { waitIsGuess: true }), e('audiobook', 'B', 2)), /Can’t predict.*no wait estimate for the ebook\./);
+  assert.match(say(e('ebook', 'A', 21, { waitIsGuess: true }), e('ebook', 'B', 30), e('audiobook', 'B', 2)), /Jan 31/); // a guess never beats an estimate
+  assert.match(say(e('ebook', 'A', 5, { release: '2030-02-15' }), e('audiobook', 'A', 0)), /around Feb 1[45]/);
+  assert.equal(say(e('ebook', 'A', 0, { language: 'en' }), e('audiobook', 'A', 0, { language: 'es' })), null);
+  assert.match(say(e('ebook', 'A', 10, { at: now - 30 * 864e5 }), e('audiobook', 'A', 0)), /around Jan 2\./); // an old answer never gives a past day
+});

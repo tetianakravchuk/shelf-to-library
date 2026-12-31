@@ -238,7 +238,7 @@ async function checkBooks(books, ask, again) {
         print: print && { found: print.found, copies: print.copies, holds: print.holds, stale: !(Date.now() - print.at < PRINT_FRESH_MS) },
         printLibrary: catalog?.name,
         printUrl: catalog && formats.includes('print') ? printSearchUrl(book, catalog, onShelf ? state.branch : '') : null,
-        editions: editions.map(({ format, available, waitDays, waitIsGuess, holds, copies, free, as, url, library }) => ({ as, format, available, waitDays, waitIsGuess, holds, copies, free, url, library: library.name })),
+        editions: editions.map(({ format, available, waitDays, waitIsGuess, holds, copies, free, as, url, library, release, language, at }) => ({ release, language, at, as, format, available, waitDays, waitIsGuess, holds, copies, free, url, library: library.name })),
       };
     }),
   };

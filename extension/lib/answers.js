@@ -11,7 +11,7 @@ export function combine(book, formats, { libraries, branch }, saved) {
   const answers = libraries.map((library) => ({ library, answer: saved[lookupKey(library, book)] }));
   // The same catalog can be reached through two libraries on the list, so each record counts once.
   const editions = [...new Map(answers
-    .flatMap(({ library, answer }) => (answer?.editions || []).map((e) => ({ ...e, library })))
+    .flatMap(({ library, answer }) => (answer?.editions || []).map((e) => ({ ...e, library, at: answer.at })))
     .map((e) => [e.url || e, e])).values()]
     .filter((e) => wants.has(e.format))
     .sort((a, b) => a.waitDays - b.waitDays);
@@ -24,7 +24,7 @@ export function combine(book, formats, { libraries, branch }, saved) {
   return { editions, print, onShelf, kind };
 }
 
-/**
+/** The same question for ebook and audiobook is answered by stlUi.together, which also looks ahead.
  * Can a book be had right now as an ebook and in print? 'same': at one library. 'apart': the ebook at one, print at another.
  * 'maybe': the ebook is free, and the slow print catalog still has to be asked. shelf is 'yes', 'no' or 'ask'.
  */

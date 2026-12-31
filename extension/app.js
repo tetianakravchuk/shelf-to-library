@@ -318,7 +318,7 @@ function rowsFor(people, { format = '', library = '', formats: wanted } = {}) {
 
 const coversPrint = (l) => l.system !== 'overdrive' || hasPrintCatalog(l) || l.key in PRINT_PARTNERS;
 
-const FILTERS = { available: 'Available now', both: 'Ebook + print', waitlist: 'Waitlist', missing: 'Not found', unchecked: 'Not checked', all: 'All' };
+const FILTERS = { available: 'Available now', both: 'Ebook + print', listen: 'Ebook + audiobook', waitlist: 'Waitlist', missing: 'Not found', unchecked: 'Not checked', all: 'All' };
 
 /** Books to have as an ebook and in print at the same time, whatever formats a person's list asks for. */
 const BOTH = ['ebook', 'print'];
@@ -330,6 +330,37 @@ function bothRows(people, library) {
     const both = bothWays(row, slow, slow && needsPrint(row) ? 'ask' : row.onShelf ? 'yes' : 'no');
     return both ? [{ ...row, both, editions: row.editions.filter((e) => e.available).sort((a, b) => a.format.localeCompare(b.format)) }] : [];
   });
+}
+
+/** Books with an ebook and an audiobook at the libraries: free together now, or when that may be. */
+const LISTEN = ['ebook', 'audiobook'];
+const LISTEN_GROUPS = { same: 'Both free now at the same library', apart: 'Both free now, at two libraries', later: 'Together later, soonest first', unknown: 'Can’t predict yet' };
+
+function listenRows(people, library) {
+  return rowsFor(people, { library, formats: LISTEN }).flatMap((row) => {
+    const pair = stlUi.together(row.editions);
+    if (!pair) return [];
+    const both = pair.unknown ? 'unknown' : !pair.now ? 'later' : pair.one ? 'same' : 'apart';
+    return [{ ...row, both, pair, editions: pair.unknown ? row.editions : [pair.ebook.e, pair.audiobook.e] }];
+  });
+}
+
+function showListen(rows, all) {
+  const groups = Object.keys(LISTEN_GROUPS).map((id) => [id, rows.filter((r) => r.both === id)]);
+  if (state.order === 'wait') groups[2][1].sort((a, b) => a.pair.day - b.pair.day);
+  $('books').replaceChildren(
+    ...(groups[2][1].length ? [el('p', { className: 'lead', textContent: 'Dates are estimates from Libby’s wait times when you last checked. Lines move, so check again before you plan around one. Holds you already have are not counted.' })] : []),
+    ...groups.filter(([, group]) => group.length).flatMap(([id, group]) => [
+      el('li', { className: 'month' }, el('h3', { textContent: LISTEN_GROUPS[id] }), el('small', { textContent: plural(group.length, 'book') })),
+      ...group.map((row) => bookRow(row))]),
+    ...(rows.length ? [] : [el('p', { textContent: state.find ? 'No book here matches that.' : 'No book has both an ebook and an audiobook here yet.' })]),
+    el('p', {}, el('small', { textContent: `${plural(all, 'other book')} ${all === 1 ? 'is' : 'are'} not listed: not checked, or your libraries lack the ebook or the audiobook.`, hidden: !all })));
+}
+
+function togetherLine(row) {
+  const pair = LISTEN.every((f) => row.formats.has(f)) && (row.pair || stlUi.together(row.editions));
+  const text = pair && (row.pair ? row.both === 'later' || row.both === 'unknown' : !pair.now && !pair.unknown) && stlUi.togetherText(pair);
+  return text ? el('p', { className: 'together' }, el('b', { textContent: text.when }), el('small', { textContent: text.how })) : null;
 }
 
 function showBoth(rows, library) {
@@ -349,9 +380,11 @@ function showBooks() {
   const choice = { format: $('only-format').value, library: $('only-library').value };
   const rows = rowsFor(activePeople(), choice);
   const both = bothRows(activePeople(), choice.library);
-  $('only-format').hidden = state.filter === 'both';
+  const listen = listenRows(activePeople(), choice.library);
+  const pairs = { both, listen }[state.filter];
+  $('only-format').hidden = Boolean(pairs);
   $('books-section').hidden = !rows.length;
-  const count = (f) => f === 'both' ? both.filter((r) => r.both !== 'maybe').length : f === 'all' ? rows.length : rows.filter((r) => r.kind === f).length;
+  const count = (f) => f === 'listen' ? listen.filter((r) => r.pair.now).length : f === 'both' ? both.filter((r) => r.both !== 'maybe').length : f === 'all' ? rows.length : rows.filter((r) => r.kind === f).length;
   $('books-title').textContent = everyone() ? 'Everyone’s books' : `${whose(person())} books`;
   $('filters').replaceChildren(...Object.entries(FILTERS)
     .filter(([f]) => f !== 'unchecked' || count(f) || state.filter === f)
@@ -360,10 +393,11 @@ function showBooks() {
       onclick: () => { state.filter = f; showBooks(); },
     })));
   const words = normalize(state.find);
-  const visible = sortRows((state.filter === 'both' ? both : rows).filter((r) => (['all', 'both'].includes(state.filter) || r.kind === state.filter)
+  const visible = sortRows((pairs || rows).filter((r) => (pairs || state.filter === 'all' || r.kind === state.filter)
     && (!words || normalize(`x ${r.book.title} ${r.book.author}`).includes(words))), state.order);
   showPrintActions(state.filter === 'both' ? [...visible].sort((a, b) => (b.both === 'maybe') - (a.both === 'maybe')) : visible, rows.length);
   if (state.filter === 'both') return showBoth(visible, choice.library);
+  if (state.filter === 'listen') return showListen(visible, rows.length - listen.length);
   $('books').replaceChildren(...visible.map((row) => bookRow(row)));
   const chosen = state.libraries.find((l) => libraryId(l) === choice.library);
   if (choice.format === 'print' && chosen && !coversPrint(chosen)) {
@@ -379,7 +413,7 @@ $('find').oninput = () => { state.find = $('find').value; showBooks(); };
 const action = (href, text) => Object.assign(link(href, text), { className: 'act' });
 
 function noteFor(e) {
-  const length = e.minutes ? `${Math.floor(e.minutes / 60)} h ${e.minutes % 60} min` : '';
+  const length = e.minutes ? `${e.minutes >= 60 ? `${Math.floor(e.minutes / 60)} h ` : ''}${e.minutes % 60} min` : '';
   return [e.as && `found as “${e.as}”`, !e.available && stlUi.waitText(e), !e.available && e.waitIsGuess && 'rough guess', stlUi.stock(e), length].filter(Boolean).join(', ');
 }
 
@@ -427,7 +461,7 @@ function bookRow(row) {
     link(page, book.title),
     everyone() ? people.map((p) => el('span', { className: 'who', textContent: p.name })) : null,
     el('small', { textContent: book.author }),
-    editions.map((e) => editionLine(book, e, people[0])), print,
+    togetherLine(row), editions.map((e) => editionLine(book, e, people[0])), print,
     note ? el('small', { textContent: note }) : null,
     el('div', { className: 'foot' }, kind === 'missing' ? stlUi.askToBuy(book, libbySearches(book)) : null, inSeries ? seriesBox(book, inSeries) : null, stlUi.hoopla(book))));
 }

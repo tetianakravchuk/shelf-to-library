@@ -98,18 +98,33 @@ globalThis.stlUi = (() => {
     return { title: book.title.replace(/\s*\([^()]*#[^()]*\)\s*$/, ''), author: book.author, slow: side(slow), fast: side(fast), lead, pause: !fast.sure && Math.round((slow.day - fast.day) / DAY) > lead };
   }
 
-  /** A saved plan: the next step, its links, and a button to say it is done. `onChange` hears about each change. */
+  /** Opens the side panel, which stays while the reader works in Libby. The toolbar window and the panel put in their own way. */
+  const guide = { shown: '', open: (id) => { send({ type: 'open-panel', id }).catch(() => { /* the steps are on the page as well */ }); } };
+
+  /** A saved plan: what to do now, one step at a time. `onChange` hears about each change. */
   function planBox(view, onChange = () => {}) {
     const box = el('div', { className: 'plan', role: 'status' });
     const draw = (v) => {
       if (!v) return box.replaceChildren(el('small', { textContent: 'That did not work. Reload the page and try again.' }));
-      const change = async (message) => { try { draw(await send(message)); } catch { return draw(null); } onChange(); };
-      const { button, other, calendar } = v;
+      const change = async (message) => { let next; try { draw(next = await send(message)); } catch { return draw(null); } onChange(next); };
+      const { button, other, calendar, steps = [] } = v;
       const of = v.of || 'pair';
-      const done = (b) => b && el('button', { type: 'button', textContent: b.text, onclick: () => change({ type: `${of}-done`, id: v.id, flag: b.flag }) });
+      const press = (flag, text, className = '') => el('button', { type: 'button', className, textContent: text, onclick: () => change({ type: `${of}-done`, id: v.id, flag }) });
+      const go = (url, text) => Object.assign(link(url, text), { className: 'go', onclick: () => guide.open(v.id) });
       const add = calendar && !calendar.added ? Object.assign(link(calendar.url, `Add ${calendar.entry.kind === 'resume' ? 'the restart ' : ''}to Google Calendar`), { onclick: () => { setTimeout(() => change({ type: `${of}-calendar`, id: v.id, date: calendar.date }), 300); } }) : null;
-      box.replaceChildren(...[v.when && el('b', { textContent: v.when }), el('div', { className: v.due ? 'step' : '', textContent: v.text }), v.then && el('small', { textContent: v.then }), calendar?.note && el('small', { textContent: calendar.note }),
-        el('div', { className: 'do' }, v.links.map(({ url, text }) => link(url, text)), add, done(button), done(other))].filter(Boolean));
+      const now = steps.find((s) => !s.ticked);
+      const many = steps.length > 1;
+      const row = (s, i) => {
+        if (s.ticked) return el('li', { className: 'ticked' }, el('span', { textContent: `✓ ${s.do}` }));
+        if (s !== now) return el('li', { className: 'later' }, el('span', { textContent: `${i + 1}. ${s.do}` }));
+        return el('li', { className: 'now' }, many ? el('small', { textContent: `Step ${i + 1} of ${steps.length}` }) : null, el('strong', { textContent: s.do }), many ? null : el('div', { textContent: v.text }), el('div', { textContent: s.how }),
+          el('div', { className: 'do' }, go(s.url, s.open), s.done ? press(s.key, many && i < steps.length - 1 ? `${s.done}. Next step` : s.done) : null, other ? press(other.flag, other.text) : null),
+          s.done ? null : el('small', { textContent: 'This goes away by itself once Libby shows it.' }));
+      };
+      const parts = now ? [el('ol', { className: 'steps' }, steps.map(row)), v.back ? press('back', 'Back one step', 'back') : null, v.then && el('small', { textContent: v.then })]
+        : [el('div', { textContent: v.text }), v.then && el('small', { textContent: v.then }), calendar?.note && el('small', { textContent: calendar.note }),
+          el('div', { className: 'do' }, v.links.map(({ url, text }) => link(url, text)), add, button ? press(button.flag, button.text) : null)];
+      box.replaceChildren(...[v.when && el('b', { textContent: v.when }), ...parts].filter(Boolean));
     };
     draw(view);
     return box;
@@ -121,10 +136,12 @@ globalThis.stlUi = (() => {
     if (!plan) return null;
     const button = el('button', { type: 'button', textContent: 'Remind me what to do and when', onclick: async () => {
       button.disabled = true;
+      const number = (side) => side.url.split('/').at(-1);
+      guide.open(`${number(plan.slow)}-${number(plan.fast)}`); // first, since Chrome allows it only straight after the click
       try {
         const view = await send({ type: 'pair-save', plan });
         (button.closest('.together') || button).replaceWith(planBox(view, onChange));
-        onChange?.();
+        onChange?.(view);
       } catch { button.disabled = false; }
     } });
     return button;
@@ -145,7 +162,9 @@ globalThis.stlUi = (() => {
     .find li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 0; } .find small { display: block; }
     .find ul { max-height: 220px; overflow: auto; }
     .books li { border-top: 1px solid #dce1dd; padding: 8px 0; } .books b { font-weight: 600; } .books small { display: block; }
-    .plan { border-left: 3px solid #1f6b4a; padding: 2px 0 2px 10px; margin: 6px 0; } .plan b, .plan small { display: block; } .plan .do { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-top: 4px; }
+    .plan { border-left: 3px solid #1f6b4a; padding: 2px 0 2px 10px; margin: 6px 0; } .plan b, .plan small { display: block; } .plan .do { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin: 8px 0 4px; }
+    .steps { list-style: none; margin: 6px 0; padding: 0; } .steps li { padding: 3px 0; } .steps .now { padding: 8px 0; } .steps strong { display: block; font-size: 1.1em; } .steps .ticked, .steps .later { color: #5b6760; }
+    .plan a.go { background: #1f6b4a; color: #fff; border-radius: 6px; padding: 6px 12px; text-decoration: none; font-weight: 600; } .plan .back { border: 0; padding: 0; background: none; text-decoration: underline; font-size: 13px; }
     .together b { font-weight: 600; }
     .yes, .wait, .no { display: inline-block; border-radius: 5px; padding: 0 6px; font-weight: 600; font-size: 12px; }
     .yes { background: #dcf1e5; color: #14512f; } .wait { background: #fbeccb; color: #674700; } .no { background: #e9ecea; color: #4d5852; }`;
@@ -192,8 +211,10 @@ globalThis.stlUi = (() => {
     }
     const pair = together(answer.editions, answer.at);
     const both = togetherText(pair);
-    if (answer.plan) list.push(planBox(answer.plan));
-    else if (both) list.push(el('div', { className: 'together' }, el('p', {}, el('b', { textContent: both.when }), both.how ? el('small', { textContent: both.how }) : null), planButton(answer, pair)));
+    // The page draws its answers again and again, so the answer itself has to know about a new plan.
+    const keep = (view) => { answer.plan = view; };
+    if (answer.plan) { if (answer.plan.id !== guide.shown) list.push(planBox(answer.plan, keep)); }
+    else if (both) list.push(el('div', { className: 'together' }, el('p', {}, el('b', { textContent: both.when }), both.how ? el('small', { textContent: both.how }) : null), planButton(answer, pair, keep)));
     if (answer.kind === 'missing') list.push(el('p', {}, el('span', { className: 'no', textContent: 'Not found at your libraries' })), askToBuy(answer));
     if (answer.title) list.push(el('p', {}, hoopla(answer)));
     return list;
@@ -282,5 +303,5 @@ globalThis.stlUi = (() => {
     }
   }
 
-  return { el, link, hoopla, askToBuy, count, waitText, stock, MAYBE, together, togetherText, planOf, planBox, planButton, send, STYLE, chooser, lines, Checker };
+  return { el, link, hoopla, askToBuy, count, waitText, stock, MAYBE, together, togetherText, planOf, planBox, guide, planButton, send, STYLE, chooser, lines, Checker };
 })();

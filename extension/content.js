@@ -248,6 +248,8 @@
   let stopped = false;
   const redraws = new MutationObserver(() => later(500));
   const settingsChanged = (changes, area) => {
+    // A step done in the side panel or in Libby shows here too.
+    if (area === 'local' && changes.pairs && main && checker.known.has(main.id)) checker.refresh(main).then(draw, () => {});
     if (area !== 'local' || !(changes.libraries || changes.corner || changes.auto)) return;
     checker.reload().then(() => {
       if (changes.libraries) checker.todo().slice(0, 20).forEach((b) => seen.add(b.id));

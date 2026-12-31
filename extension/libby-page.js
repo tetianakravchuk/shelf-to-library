@@ -55,7 +55,11 @@
     // They are in Libby to do just this, so a plan's step comes before anything else.
     const step = steps.find((s) => !closed.has(`${s.id}:${s.kind}`));
     if (step) {
-      return show(step.title, step.text, ...step.links.filter((l) => !l.url.endsWith('/shelf/holds')).map((l) => link(l.url, l.text)),
+      const { steps: parts = [] } = step;
+      const now = parts.find((s) => !s.ticked);
+      const how = now ? `${parts.length > 1 ? `Step ${parts.indexOf(now) + 1} of ${parts.length}: ${now.do}.` : step.text} ${now.how}` : step.text;
+      return show(step.title, how, now ? button('Show the steps', () => { chrome.runtime.sendMessage({ type: 'open-panel', id: step.id }); hide(); }, 'main') : '',
+        now && !now.url.endsWith('/shelf/holds') ? link(now.url, now.open) : '',
         step.year ? button('Show them', () => { hide(); chrome.runtime.sendMessage({ type: 'open-year' }); }, 'main') : '',
         button('Close', () => { closed.add(`${step.id}:${step.kind}`); draw(reply); }));
     }

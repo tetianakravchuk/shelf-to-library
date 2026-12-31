@@ -68,6 +68,8 @@ export function nextStep(plan, libby, today = isoDate(new Date())) {
   const tooEarly = daysBetween(later(today, fastDay), slowDay) > plan.lead;
   if (here(f)) return tooEarly ? now('hold-back', { until: f.date, side: fast, other: slow }) : now('borrow', { until: f.date, side: fast });
   if (s?.kind === 'paused' && f?.kind === 'paused') return now('restart-slow');
+  // The reader said it is paused, and Libby was not read since.
+  if (f?.kind === 'estimate' && plan.paused > libby.at) f = { ...f, kind: 'paused', date: addDays(isoDate(new Date(plan.paused)), PAUSE_YEAR) };
   if (f?.kind === 'estimate') {
     if (here(s)) return daysBetween(today, fastDay) > plan.lead ? now('hold-back', { until: s.date, side: slow, other: fast }) : now('borrow', { until: s.date, side: slow });
     return tooEarly && !plan.restarted ? now('pause', { early: daysBetween(later(today, fastDay), slowDay) }) : step('wait');
@@ -90,6 +92,36 @@ export const dayText = (iso, today) => {
   return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'long', day: 'numeric', ...(iso.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' }) });
 };
 export const around = (iso, today) => daysBetween(today, iso) > 60 ? new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) : dayText(iso, today);
+/** What to press in Libby, in the words its own buttons have (help.libbyapp.com, 6007 and 6149). */
+export const HOW = {
+  place: 'Libby opens on this book. Press “Place Hold” there, then come back here.',
+  suspend: 'In Libby, open Shelf, then Holds. Press “Manage Hold” on this book, then “Suspend Hold”, and “Suspend Hold” once more.',
+  unsuspend: 'In Libby, open Shelf, then Holds. Press “Unsuspend” on this book, then “Unsuspend Hold”.',
+  borrow: 'Libby opens on this book. Press “Borrow” there.',
+  ready: 'In Libby, open Shelf, then Holds, and press “Borrow” on this book.',
+  early: 'In Libby, open Shelf, then Holds. Press “Suspend” on this book, then “Suspend Hold”.',
+};
+/** The steps of a plan one after the other, the finished ones marked. Empty when nothing is due. */
+function stepsOf(plan, step) {
+  const { kind, slow, fast, due } = step;
+  if (!due) return [];
+  const did = plan.did || [];
+  const holds = `${LIBBY_SHELF}/holds`;
+  const place = (side, key) => ({ key, do: `Place the ${side.format} hold at ${side.library}`, how: HOW.place, url: side.url, open: 'Open it in Libby', done: 'I placed it', ticked: did.includes(key) || (step.missing ? !step.missing.includes(side) : true) });
+  const pause = { key: 'pause', do: `Pause the ${fast.format} hold`, how: `${HOW.suspend} It keeps moving up the line, and does not come too early.`, url: holds, open: 'Open my Libby holds', done: 'I paused it', ticked: false };
+  const one = (text, how, more = {}) => [{ key: kind, do: text, how, url: holds, open: 'Open my Libby holds', done: '', ticked: false, ...more }];
+  const done = { key: 'restarted', done: 'I did this' };
+  return {
+    place: () => [place(slow, 'slow'), ...(fast.free ? [] : [place(fast, 'fast')]), ...(plan.pause ? [pause] : [])],
+    pause: () => [place(slow, 'slow'), place(fast, 'fast'), pause],
+    'restart-slow': () => one(`Restart the ${slow.format} hold`, HOW.unsuspend),
+    'hold-back': () => one(`Pause the ${step.side?.format} hold`, HOW.early),
+    borrow: () => one(step.side ? `Borrow the ${step.side.format}` : 'Borrow both', HOW.ready),
+    restart: () => one(`Restart the ${fast.format} hold`, step.lapse ? `${HOW.unsuspend} Then “Manage Hold” and “Suspend Hold” to pause it again.` : HOW.unsuspend, done),
+    take: () => one(`Borrow the ${fast.format}`, HOW.borrow, { ...done, url: fast.url, open: 'Open it in Libby' }),
+  }[kind]?.() || [];
+}
+
 const time = (days) => days > 60 ? `${Math.round(days / 7)} weeks` : days === 1 ? '1 day' : `${Math.max(1, days)} days`;
 
 /** The entry for a calendar, on the day of the next thing to do. */
@@ -134,10 +166,8 @@ export function viewPlan(plan, libby, today = isoDate(new Date())) {
   return {
     id: plan.id, title: plan.title, author: plan.author, kind, due, date: step.date,
     when: ['done', 'gone'].includes(kind) ? '' : `Your plan: ebook and audiobook together ${step.both <= today ? 'now' : `around ${around(step.both, today)}`}`,
-    text: say, then: kind === 'place' && next.date ? `I’ll remind you around ${dayText(next.date, today)} to ${next.kind === 'take' ? 'borrow' : 'restart'} the ${fast.format}${next.kind === 'take' ? '' : ' hold'}.` : '',
+    text: say, steps: stepsOf(plan, step), back: kind === 'place' && Boolean(plan.did?.length), then: kind === 'place' && next.date ? `I’ll remind you around ${dayText(next.date, today)} to ${next.kind === 'take' ? 'borrow' : 'restart'} the ${fast.format}${next.kind === 'take' ? '' : ' hold'}.` : '',
     links: kind === 'place' ? [...step.missing.map(hold), ...(pauseToo ? [shelf] : [])] : kind === 'take' ? [{ url: fast.url, text: `Open the ${fast.format} in Libby` }] : due || kind === 'wait' ? [shelf] : [],
-    // Libby reading sees most steps by itself; without it the reader says so.
-    button: kind === 'place' ? { flag: 'placed', text: pauseToo ? 'Done: placed and paused' : 'Done: placed' } : ['restart', 'take'].includes(kind) && due ? { flag: 'restarted', text: 'Done' } : null,
     calendar: entry && { url: googleCalendarUrl(entry), date: entry.date, entry, note: moved ? `The date moved from ${dayText(plan.calendar, today)}. Change it in your calendar.` : '', added: Boolean(plan.calendar) && !moved },
   };
 }
@@ -145,6 +175,13 @@ export function viewPlan(plan, libby, today = isoDate(new Date())) {
 /** The reader said a step is done. A restart that only avoided the one-year limit begins a new pause. */
 export function markDone(plan, flag, libby, now = Date.now()) {
   if (flag === 'restarted' && nextStep(plan, libby, isoDate(new Date(now))).lapse) return { ...plan, placed: now };
+  if (flag === 'back') return { ...plan, did: (plan.did || []).slice(0, -1) };
+  if (['slow', 'fast', 'pause'].includes(flag)) {
+    const did = [...new Set([...(plan.did || []), flag])];
+    const next = { ...plan, did, ...(flag === 'pause' ? { paused: now } : {}) };
+    const step = nextStep(plan, libby, isoDate(new Date(now)));
+    return step.kind !== 'place' || stepsOf(next, step).every((s) => s.ticked || did.includes(s.key)) ? { ...next, placed: now } : next;
+  }
   return ['placed', 'restarted'].includes(flag) ? { ...plan, [flag]: now } : plan;
 }
 

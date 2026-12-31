@@ -4,7 +4,7 @@ import { LIBBY_ACCESS, LIBBY_SHELF } from './libby.js';
 import { guessWait, HttpError, lookUpBook } from './libraries.js';
 import { authorMatches, normalize, stripSeries, surname, titleMatches } from './match.js';
 import { seriesFromTitle } from './lists.js';
-import { around, BEFORE_LAPSE, dayText, daysBetween, planFor, viewPlan } from './pairs.js';
+import { around, BEFORE_LAPSE, HOW, dayText, daysBetween, planFor, viewPlan } from './pairs.js';
 import { loadState, lookupKey } from './store.js';
 
 // A reading year: a few ebooks and audiobooks for every month, and the day each hold has to be placed so that the book
@@ -247,6 +247,12 @@ export function viewItem(item, context) {
     finished: () => 'Finished.',
   }[kind]();
   const shelf = { url: `${LIBBY_SHELF}/holds`, text: 'Open my Libby holds' };
+  const button = due && ['place', 'borrow', 'try', 'take', 'restart'].includes(kind) ? { place: { flag: 'placed', text: 'I placed it' }, restart: { flag: 'restarted', text: 'I restarted it' } }[kind] || { flag: 'borrowed', text: 'I borrowed it' }
+    : kind === 'reading' ? { flag: 'finished', text: 'Finished it' } : null;
+  const [heading, how] = {
+    place: [`Place the ${format} hold`, HOW.place], try: [`Try to borrow the ${format}`, `${HOW.borrow} If that does not work, press “Place Hold”.`], borrow: [`Borrow the ${format}`, HOW.borrow], restart: [`Restart the ${format} hold`, HOW.unsuspend],
+    renew: ['Keep this hold alive', `${HOW.unsuspend} Then “Manage Hold” and “Suspend Hold” to pause it again.`], 'hold-back': [`Pause the ${format} hold`, HOW.early], take: [`Borrow the ${format}`, HOW.ready],
+  }[kind] || [];
   const entry = date && !due && CALENDAR[kind] ? {
     id: `year-${item.id}`, kind: CALENDAR[kind], date, title: item.title, author: item.author, format, library: at, url: copy?.url || shelf.url,
     note: `${text} Lines move, so the extension may name another day later.`,
@@ -255,9 +261,9 @@ export function viewItem(item, context) {
   return {
     of: 'year', id: item.id, item: item.id, title: item.title, author: item.author, kind, due, date, when: '', text, then: '', format,
     links: due && copy ? [{ url: copy.url, text: kind === 'place' ? 'Place the hold' : kind === 'try' ? 'Try in Libby' : 'Borrow in Libby' }] : due ? [shelf] : [],
-    button: due && ['place', 'borrow', 'try', 'take', 'restart'].includes(kind) ? { place: { flag: 'placed', text: 'Done: hold placed' }, restart: { flag: 'restarted', text: 'Done: restarted' } }[kind] || { flag: 'borrowed', text: 'Done: borrowed' }
-      : kind === 'reading' ? { flag: 'finished', text: 'Finished it' } : null,
-    ...(kind === 'try' && due ? { other: { flag: 'placed', text: 'Placed a hold instead' } } : {}),
+    button,
+    steps: due ? [{ key: button?.flag, do: heading, how, url: copy?.url || shelf.url, open: copy ? 'Open it in Libby' : 'Open my Libby holds', done: button?.text || '', ticked: false }] : [],
+    ...(kind === 'try' && due ? { other: { flag: 'placed', text: 'I placed a hold instead' } } : {}),
     calendar: entry && { url: googleCalendarUrl(entry), date, entry, note: moved ? `The date moved from ${dayText(item.calendar, today)}. Change it in your calendar.` : '', added: Boolean(item.calendar) && !moved },
     comes: comes || (copy ? addDays(today, waitOf(copy)) : ''),
   };

@@ -135,13 +135,13 @@ async function pairReminders() {
   const libby = await lastLibby();
   let news = [];
   await changePairs((plans) => { const told = toTell(plans, libby); news = told.news; return told.plans; });
-  if (news.length) await chrome.notifications.create('pairs', { type: 'basic', iconUrl: 'icons/128.png', ...pairAlert(news) });
+  if (news.length) await chrome.notifications.create('pairs', { type: 'basic', requireInteraction: true, iconUrl: 'icons/128.png', ...pairAlert(news) });
 }
 
 /** Places, restarts and loans of the reading year that are due, together in one alert. */
 async function yearReminders() {
   const note = await yearDaily((await loadState()).alerts);
-  if (note) await chrome.notifications.create('year', { type: 'basic', iconUrl: 'icons/128.png', ...note });
+  if (note) await chrome.notifications.create('year', { type: 'basic', requireInteraction: true, iconUrl: 'icons/128.png', ...note });
 }
 
 const PAUSE_NOTE_DAYS = 45; // the note on Libby comes earlier than the alert, since the reader is there already
@@ -164,7 +164,7 @@ async function dailyCheck() {
   const news = await findNewlyAvailable(state);
   if (news.length) {
     await chrome.storage.local.set({ news: { at: Date.now(), items: news } });
-    await chrome.notifications.create('news', { type: 'basic', iconUrl: 'icons/128.png', ...alertText(news, state.profiles.length > 1) });
+    await chrome.notifications.create('news', { type: 'basic', requireInteraction: true, iconUrl: 'icons/128.png', ...alertText(news, state.profiles.length > 1) });
   }
   return news.length;
 }
@@ -220,7 +220,7 @@ async function runSoon() {
   const news = all.filter((n) => !soonHeld.includes(n.key));
   result.fresh = result.fresh.filter((key) => !soonHeld.includes(key));
   await chrome.storage.local.set({ soon: { at: Date.now(), shelf, shelfFailed, ...result } });
-  if (news.length && state.alerts) await chrome.notifications.create('soon', { type: 'basic', iconUrl: 'icons/128.png', ...soonAlert(news) });
+  if (news.length && state.alerts) await chrome.notifications.create('soon', { type: 'basic', requireInteraction: true, iconUrl: 'icons/128.png', ...soonAlert(news) });
   return { news: news.length, failed, shelfFailed };
 }
 
@@ -233,7 +233,7 @@ async function monthlyPreview() {
   const preview = nextMonth(soon?.items || [], isoDate(now));
   if (!alerts || now.getDate() < PREVIEW_DAY || soonMonth === preview.month || !preview.items.length) return;
   await chrome.storage.local.set({ soonMonth: preview.month });
-  await chrome.notifications.create('month', { type: 'basic', iconUrl: 'icons/128.png', ...monthAlert(preview) });
+  await chrome.notifications.create('month', { type: 'basic', requireInteraction: true, iconUrl: 'icons/128.png', ...monthAlert(preview) });
 }
 
 /** Reminders the reader chose for paused holds, and a warning two weeks before Libby drops one. Each is told once. */
@@ -246,7 +246,7 @@ async function pauseReminders() {
   if (!due.length) return;
   await chrome.storage.local.set({ pauseTold: [...pauseTold, ...due.map((d) => d.mark)].slice(-200) });
   const titles = [...new Set(due.map((d) => d.title))];
-  await chrome.notifications.create('pauses', { type: 'basic', iconUrl: 'icons/128.png', title: titles.length === 1 ? 'Restart a paused Libby hold?' : `Restart ${titles.length} paused Libby holds?`,
+  await chrome.notifications.create('pauses', { type: 'basic', requireInteraction: true, iconUrl: 'icons/128.png', title: titles.length === 1 ? 'Restart a paused Libby hold?' : `Restart ${titles.length} paused Libby holds?`,
     message: `${titles.slice(0, 3).join(', ')}${titles.length > 3 ? ` and ${titles.length - 3} more` : ''}. Libby drops a hold after a year of pause.` });
 }
 
@@ -394,6 +394,11 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message.type === 'libby-pauses-seen') pausesSeen();
   if (message.type === 'open-pauses') openApp('?pauses=1');
   if (message.type === 'open-dates') openApp('?dates=1');
+  // Chrome opens the panel only straight after the reader's click, so nothing may come before this.
+  if (message.type === 'open-panel' && sender.tab) {
+    chrome.sidePanel.open({ windowId: sender.tab.windowId }).catch(() => { /* the steps stay on the page */ });
+    chrome.storage.local.set({ panelFocus: String(message.id || '').slice(0, 300) });
+  }
   if (message.type === 'open-year') openApp('?year=1');
   if (message.type === 'open-app') openApp();
   if (message.type === 'check-alerts') { dailyCheck().then(reply, () => reply(null)); return true; }
